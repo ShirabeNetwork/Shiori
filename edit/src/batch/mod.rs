@@ -1,7 +1,6 @@
 //! Type-directed edits, compiled into a single scan of the original file.
 mod locate;
 mod parallel;
-mod stream;
 mod value;
 
 use crate::{Editor, LoadMode, ReadAt, SaveOptions, SaveStats, invalid, source::same_snapshot};

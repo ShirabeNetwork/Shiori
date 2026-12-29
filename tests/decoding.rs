@@ -69,16 +69,25 @@ fn ordered_and_permuted_rows() {
 }
 
 #[test]
-fn one_escape_only_costs_its_block() {
+fn single_and_multiline_strings_stay_in_the_generated_decoder() {
     let base = "[[item]]\nid = 5\nfull-name = 'text'\n".repeat(90);
     let s = format!("{base}[[item]]\nid = 6\nfull-name = \"a\\n\\u00e9\"\n{base}");
     let (doc, stats) = Parser::default()
         .block_bytes(256)
         .parse_str::<List>(&s)
         .unwrap();
-    assert_eq!(stats.path, Path::BlockParser);
-    assert_eq!(stats.general_blocks, 1);
+    assert_eq!(stats.path, Path::Direct);
+    assert_eq!(stats.general_blocks, 0);
     assert_eq!(doc.item[90].label, "a\né");
+    assert_eq!(doc, toml::from_str::<List>(&s).unwrap());
+
+    let s = format!("{base}[[item]]\nid = 6\nfull-name = '''a\né'''\n{base}");
+    let (doc, stats) = Parser::default()
+        .block_bytes(256)
+        .parse_str::<List>(&s)
+        .unwrap();
+    assert_eq!(stats.path, Path::Direct);
+    assert_eq!(stats.general_blocks, 0);
     assert_eq!(doc, toml::from_str::<List>(&s).unwrap());
 }
 
@@ -302,7 +311,7 @@ fn span_offsets_are_document_relative() {
 }
 
 #[test]
-fn local_repair_of_a_false_boundary() {
+fn multiline_false_header_is_never_a_block_boundary() {
     let base = "[[item]]\nid=7\nfull-name='z'\n".repeat(100);
     let s = format!(
         "{base}[[item]]\nid=8\nfull-name='''{}\n[[item]]\n{}'''\n{base}",
@@ -314,7 +323,7 @@ fn local_repair_of_a_false_boundary() {
         .parse_str::<List>(&s)
         .unwrap();
     assert!(stats.blocks > 10, "{stats:?}");
-    assert_eq!(stats.path, Path::BlockParser);
+    assert_eq!(stats.path, Path::Direct);
     assert_eq!(doc, toml::from_str::<List>(&s).unwrap());
     assert_eq!(doc.item.len(), 201);
 }

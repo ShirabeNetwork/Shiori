@@ -10,9 +10,9 @@ Shiori parses and edits large TOML files on multiple CPU cores. Decode records s
 
 ```toml
 [dependencies]
-par-toml = "0.1"
+par-toml = "0.2"
 serde = { version = "1", features = ["derive"] }
-shiori-edit = "0.1"
+shiori-edit = "0.2"
 ```
 
 For parsing, add [`par-toml`](https://crates.io/crates/par-toml) and Serde. The parser re-exports its [derive macros](https://crates.io/crates/par-toml-derive). For editing, [`shiori-edit`](https://crates.io/crates/shiori-edit) works on its own. The file examples use `tempfile` to create disposable directories. Run `cargo add tempfile` to try them.
@@ -21,6 +21,7 @@ For parsing, add [`par-toml`](https://crates.io/crates/par-toml) and Serde. The 
 
 | Task | API | Memory use |
 | --- | --- | --- |
+| Filter, aggregate or visit records | `Parser::stream`, `Parser::rows` | Borrow each row without keeping the whole document |
 | Decode typed records | `par-toml` with `TomlDecode` and `TomlRow` | Workers borrow from a byte slice or string |
 | Edit several paths in one pass | `Document::batch_write` or `Batch::set` | Tracks requested paths and a sparse index for repeated rows |
 | Patch text or export a slice | `Editor` and `Plan` | Reads on demand and keeps patches and bounded buffers |
@@ -60,7 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`Chunks<Route<'a>>` keeps each worker's allocation and iterates in source order. Use `Vec<Route<'a>>` to merge the blocks into one contiguous allocation. Unescaped strings can borrow from the input. Use `String` for values that need unescaping.
+`Chunks<Route<'a>>` keeps each worker's allocation and iterates in source order. Use `Vec<Route<'a>>` to merge the blocks into one contiguous allocation. Use `&str` when every value can borrow from the input. Use `String` to own the decoded text, or `#[serde(borrow)]` with `std::borrow::Cow<'a, str>` to borrow plain text and allocate when unescaping requires it.
 
 Use `par_toml::from_str::<Config>(text)` or `par_toml::from_slice::<Config>(bytes)` when you only need the decoded value. For a dynamic schema, request `par_toml::Table` or `par_toml::Value`. To control concurrency, create a reusable pool with `rayon::ThreadPoolBuilder` and call the parser inside `pool.install`. Shiori leaves the global pool unchanged.
 
@@ -87,52 +88,66 @@ All paths refer to the same input snapshot. Use `b.section("record").at(42).key(
 
 ## Choose a loading mode
 
-`shiori-edit` supplies file input. `par-toml` decodes borrowed bytes. Both loading modes use the same edit planner and support file cloning, differential writes and atomic replacement.
+Use `Parser::stream` for a `Read + Send` source such as a file, or `Parser::rows` for bytes or text you already have. Each takes the bare name of the array of tables and its row type. Derive `TomlRow` on the record itself. You can skip the root struct and the intermediate `Vec` when you only need to consume records.
 
-- **`STREAM`** is the default. It reads on demand and can feed complete batches of table rows to the parser. Use it for sparse edits, repeated lookups and files larger than memory.
-- **`FULL`** reads the file into a contiguous buffer when you open it. Borrow the entire input via `editor.as_bytes()` to decode arbitrary layouts or retain references across records. For bytes you already own, use `Editor::from_source(bytes)` or `Parser::parse_slice` directly.
+With `shiori-edit`, `STREAM` reads on demand and `editor.reader()` supplies a sequential reader. `FULL` loads once and `editor.as_bytes()` borrows the entire input. Both modes support the same edit planner, differential output and atomic replacement.
 
 ```rust
-use par_toml::{Parser, TomlDecode, TomlRow};
+use par_toml::{Parser, TomlRow};
 use serde::Deserialize;
-use shiori_edit::{Editor, STREAM, FULL};
+use shiori_edit::{Editor, FULL, STREAM};
 
 #[derive(Deserialize, TomlRow)]
 struct Item<'a> {
     name: &'a str,
-}
-
-#[derive(Deserialize, TomlDecode)]
-struct Items<'a> {
-    #[serde(borrow)]
-    #[parallel(rows)]
-    item: Vec<Item<'a>>,
+    active: bool,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("input.toml");
-    std::fs::write(&path, "[[item]]\nname = 'alpha'\n[[item]]\nname = 'beta'\n")?;
+    std::fs::write(&path, "[[item]]\nname = 'alpha'\nactive = true\n\
+                           [[item]]\nname = 'beta'\nactive = false\n")?;
+
     let parser = Parser::default();
     let input = Editor::open_with_mode(&path, STREAM)?;
-    input.for_each_row_batch("item", 8 * 1024 * 1024, |offset, bytes| {
-        let (items, _) = parser.parse_slice::<Items>(bytes).map_err(std::io::Error::other)?;
-        for item in items.item {
-            println!("{offset} {}", item.name);
-        }
-        Ok(())
-    })?;
+    parser.stream::<Item>("item", input.reader())
+        .batch_bytes(8 * 1024 * 1024)
+        .filter(|item| item.active)
+        .for_each_ordered(|ctx, item| println!("{} {}", ctx.batch_offset, item.name))?;
 
     let input = Editor::open_with_mode(&path, FULL)?;
-    let (all, _) = parser.parse_slice::<Items>(input.as_bytes().unwrap())?;
-    assert_eq!(all.item.len(), 2);
+    let bytes = input.as_bytes().unwrap();
+    let active = parser.rows::<Item>("item", bytes)
+        .filter(|item| item.active)
+        .count()?;
+    assert_eq!(active, 1);
+
+    let total = parser.rows::<Item>("item", bytes)
+        .map(|item| item.name.len())
+        .fold(|| 0usize, |n, _, len| *n += len)
+        .reduce(|a, b| a + b)?;
+    assert_eq!(total, 9);
     Ok(())
 }
 ```
 
-Rayon decodes each batch in parallel. The callback runs in file order, and borrowed rows live only for that call. Only the first batch contains the metadata prefix. Use `offset == 0` to select a different root type when needed.
+The first pipeline prints `0 alpha`. `ctx.batch_offset` is the start of the input batch in bytes. Rows in the same batch share it. The two in-memory queries each decode the input once.
 
-An input that fits in the window is passed through in one call. To split a larger input, the document must end in a single top-level array of tables. The prefix plus the first row must fit in the limit, as must each later row. If the editor cannot find a complete boundary, it returns an error. Earlier callbacks may already have run. See the [matched file benchmarks](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.md).
+| What the consumer needs | Operation |
+| --- | --- |
+| File order, shared output or mutable state | `for_each_ordered` runs the callback in source order. Use `try_for_each_ordered` for fallible output |
+| Independent work per record | `par_for_each` or `try_par_for_each` lets workers call the consumer concurrently, with no ordering guarantee |
+| A count or aggregate | `filter(...).count()` or `fold(init, step).reduce(merge)` keeps partial results local. Use an identity and an associative merge |
+| Prefix fields | Call `.metadata::<Header>()?` before consuming rows. It returns the header and the remaining pipeline |
+
+Choose the order explicitly at the terminal call. `for_each_ordered` runs the callback on the calling thread in file order. Workers can still decode, filter and map concurrently. Keep side effects in the final callback. Capturing read-only configuration is fine. A lock or shared atomic update per record can limit scaling.
+
+The stream lends records for the duration of a callback. Stream metadata must own its data. With `rows`, both the metadata and the results can keep references into the original input. For nested tables or custom Serde behavior, add `#[parallel(serde)]` to the row type alongside `#[derive(Deserialize, TomlRow)]`.
+
+**Migrating from 0.1.** Replace `Editor::for_each_row_batch` and the inner parse loop with `parser.stream::<Item>("item", editor.reader())`. Pass `std::fs::File::open(path)?` directly if you only need parsing. Use `parse_slice` or `parse_str` to keep a complete document or handle mixed layouts.
+
+The streaming layout is an optional prefix followed by records of a single top-level table array. Prefer conventional `[[item]]` headers at the start of a line. Reads alternate between two windows of 8 MiB each by default. Set `batch_bytes` large enough for the metadata plus the first header and for each record with its trailing comments. An error cannot undo earlier callbacks. Parallel consumers may have already processed later rows. [Row benchmarks](benchmarks/README.md#decode-filter-and-count) compare ordered output, parallel consumers and reductions with the previous loop.
 
 ## Patch a file by byte range
 
@@ -168,17 +183,27 @@ Use `find` for a single lookup, or supply a byte range directly if you already k
 
 Choose one field on the root struct. Serde decodes the preceding metadata. The parser looks for a conventional, bare-key header at the start of a line within a 1 MiB probe. Interleaved keys, long values that cross block boundaries and other layouts can trigger a full `toml::from_slice` or `toml::from_str` parse. That can increase both latency and peak memory.
 
-`TomlRow` supports named fields, bare keys, `rename`, `default`, `borrow`, `Option`, booleans, common integer and floating-point types, `&str`, `String`, local dates, fixed arrays and `Vec`. It first matches `key = value` in declaration order. Out-of-order keys use generated field dispatch. Escapes, unusual numbers and nested tables can use the general block parser. Choose `serde_rows` for custom Serde behavior. Keep custom deserializers free of external side effects because a failed boundary check can cause a retry.
+For named fields, `TomlRow` supports `rename`, `default`, `borrow`, `Option`, booleans, common integer and floating-point types, strings, local dates, fixed arrays and `Vec`. It first matches `key = value` in declaration order. Generated field dispatch handles out-of-order and quoted keys. Unusual numbers, nested tables and custom Serde behavior can still require the general parser. Use `#[parallel(serde)]` on a row or `#[parallel(serde_rows)]` on the root field to select it explicitly.
 
-## Synchronization and boundaries
+## String decoding and synchronization
 
-- Each worker computes its own two candidate cuts. Neighboring workers repeat the same bounded search and agree on the shared boundary. The usual path collects ordered results once, with no global structural index, per-row tasks, locks or atomic counters. Rayon still coordinates scheduling and collection.
-- The default block target is 256 KiB. Inputs smaller than two target blocks run on the calling thread. Tune with `Parser::default().block_bytes(n)`. Workers use `simdutf8` to validate byte input and `memchr` to search for boundaries.
-- The prefix must be complete and cannot define the selected array. Row blocks must contain complete records from that top-level array. Comment-only blocks are checked for control characters. Reopened parents or overlapping subtrees in ordinary tables cause a full parse.
-- Array splits keep the preceding comma with its element. Workers check elements and separators independently. Arrays with comments use the general parser. A header inside a multiline string or a comma inside a string may make a split invalid. The parser can discard neighboring partial results and retry the combined span, up to eight local retries per document.
-- `Stats.path` reports `Direct`, `BlockParser`, `Tables` or `Reference`. `blocks` counts the final blocks and `general_blocks` counts those that used the general parser. A full fallback preserves the original error location.
+- Generated decoders handle all four [TOML 1.1 string forms](https://toml.io/en/v1.1.0#string) directly. Each worker uses [cuJSON's escaped-quote idea](https://github.com/AutomataLab/cuJSON/blob/master/cujson/parse_standard_json.cu#L692-L750) to distinguish quotes from escaped data. A local bitmap covers 16 bytes, with one bit carried into the next word. Shiori decodes Unicode scalars and multiline continuations in the same pass. Literal strings preserve backslashes.
+- Records and flat string arrays share boundary checks. Workers propose independent cuts and verify them before delivering rows. A header or comma inside a string cannot split a value. There is no document-wide character bitmap or per-row synchronization in the decoder. Ordered callbacks coordinate once per block of results. Unordered consumers and reductions consume rows inside the decoding loop.
+- The default target is 256 KiB, configurable with `Parser::default().block_bytes(n)`. STREAM can use smaller tasks within a window. Workers validate byte input with `simdutf8`. A document prefix must be complete and cannot define the selected array. Each record block belongs to the same top-level array of tables.
+- Ordinary tables and numeric arrays allow up to eight local retries at uncertain cuts. Comments in root arrays or overlapping table subtrees can require a full parse. Keep custom deserializers free of side effects because decoding can be retried before delivery.
+- Check `RowStats::general_rows` after visiting rows. For complete documents, `Stats::path` reports `Direct`, `BlockParser`, `Tables` or `Reference`. A valid escape alone never sends a supported string field to the general parser. Malformed input can still use it for diagnostics.
 
 ## Measurements
+
+### Shiori 0.2 · Row consumption on Apple M4
+
+With ten workers, decoding and counting matching records in 100 MiB took **9.54 ms** from memory and **13.75 ms** from an 8 MiB stream with warm file cache. The stream peaked at **19.28 MiB** RSS. Ordered callbacks took 14.62 ms from the stream. All six methods found the same 125,765 matches.
+
+![Filter and count on ten threads. Streaming took 13.75 ms with local sums, 36.79 ms with the Vec loop and 50.71 ms with a Rayon adapter for toml-spanner.](benchmarks/charts/en/m4-rows.png)
+
+On a separate 10 MiB sample with an escaped string in every row, the ordered callback took **3.41 ms** with bitmap decoding and 29.57 ms with the general parser forced on each row. A toml-spanner adapter that knew the exact record width took 2.72 ms. [Escape comparison](benchmarks/charts/en/m4-escapes.png) · [Thread scaling](benchmarks/charts/en/m4-scale-rows.png) · [Methods and raw results](benchmarks/README.md#decode-filter-and-count)
+
+The earlier experiments below cover other outputs, including full documents and file edits. Their STREAM measurements used the 0.1 batch reader.
 
 ### Matched file loading
 
@@ -220,7 +245,7 @@ cargo test --locked --workspace --release
 cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
 
-The tests use the TOML 1.1 [toml-test](https://github.com/toml-lang/toml-test) corpus via `toml-test-data`. They compare 218 valid documents with the Serde result from `toml`, and compare errors and byte spans on 494 invalid documents. Another 280 string literals exercise escapes and block boundaries inside typed rows. Editor tests cover 696 values, their starting lines and preservation of the original bytes. Invalid-input tests cover lossless reads and retaining the previous destination on validation failure.
+The tests use the TOML 1.1 [toml-test](https://github.com/toml-lang/toml-test) corpus via `toml-test-data`. They compare 218 valid documents with the Serde result from `toml`, and compare errors and byte spans on 494 invalid documents. All 280 extracted string literals stay on the direct path in typed documents, in-memory rows and streams. Tests exhaust all 65,536 backslash masks with both possible incoming carry bits. Editor tests cover 696 values, their starting lines and preservation of the original bytes. Invalid-input tests cover lossless reads and retaining the previous destination on validation failure.
 
 The following optional commands run from the repository root. Builds and tests never run these scripts or download sample files.
 

@@ -4,11 +4,14 @@
 #![forbid(unsafe_code)]
 
 mod decode;
+mod quoted;
 mod row;
+pub mod rows;
 mod split;
 
 pub use par_toml_derive::{TomlDecode, TomlRow};
-pub use row::TomlRow;
+pub use row::{RowFamily, TomlRow};
+pub use rows::{RowContext, RowStats, Rows, RowsError};
 use serde::Deserialize;
 use std::ops::Range;
 pub use toml::{Table, Value, de::Error, value::Datetime};
@@ -99,11 +102,41 @@ pub fn from_slice<'de, T: TomlDecode<'de>>(s: &'de [u8]) -> Result<T, Error> {
     Parser::default().parse_slice(s).map(|p| p.0)
 }
 
-#[doc(hidden)]
+/// A borrowed document. `Text` skips the UTF-8 check that `Bytes` needs.
 #[derive(Clone, Copy)]
 pub enum Input<'a> {
     Text(&'a str),
     Bytes(&'a [u8]),
+}
+
+impl<'a> From<&'a str> for Input<'a> {
+    fn from(text: &'a str) -> Self {
+        Self::Text(text)
+    }
+}
+
+impl<'a> From<&'a String> for Input<'a> {
+    fn from(text: &'a String) -> Self {
+        Self::Text(text)
+    }
+}
+
+impl<'a> From<&'a [u8]> for Input<'a> {
+    fn from(bytes: &'a [u8]) -> Self {
+        Self::Bytes(bytes)
+    }
+}
+
+impl<'a> From<&'a Vec<u8>> for Input<'a> {
+    fn from(bytes: &'a Vec<u8>) -> Self {
+        Self::Bytes(bytes)
+    }
+}
+
+impl<'a, const N: usize> From<&'a [u8; N]> for Input<'a> {
+    fn from(bytes: &'a [u8; N]) -> Self {
+        Self::Bytes(bytes)
+    }
 }
 
 impl<'a> Input<'a> {

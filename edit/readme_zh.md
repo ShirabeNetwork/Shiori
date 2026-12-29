@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `Editor::open` 和 `Document::open` 默认采用 `STREAM`，从普通文件按需读取。`FULL` 在打开编辑器时读完一次并持有连续缓冲区。`Document` 每批重新打开文件，所以选择 `FULL` 时每批都要重新读入。两者都保留原始文件句柄。加载方式独立于输出策略，`FULL` 也能差分保存，`STREAM` 也能生成整份输出。
 
-`for_each_row_batch(name, limit, visit)` 提供按原始字节顺序的解码输入。回调收到批次起始偏移量和借用切片。`FULL` 或已有连续输入时一次传入全文件。`STREAM` 以 `limit` 字节和一个表头的额外探测空间为界，保留跨批次的残余字节。输入应是元数据后跟同名的 `[[name]]` 顶层记录，使用裸键和标准括号拼写。前缀与首条记录合计、每条后续记录分别都要放得进 `limit`。大块优先用并行定位算法确认切点，遇到多行值中的假表头会重新做词法扫描。普通文档可以直接用 `FULL`。该入口不做整篇 TOML 语义校验，已消费的批次在后续报错时不会回滚。
+在 0.2 中，`editor.reader()` 提供原始快照的顺序 `std::io::Read` 接口，取代原来的 `for_each_row_batch`。自定义解码器也能直接读取它。需要消费强类型行时，用 [par-toml 的行 API](../readme_zh.md#选择文件加载方式) 处理表头、元数据、分批和解码。比如 `parser.stream::<Item>("item", editor.reader()).filter(|row| row.active).count()?`。编辑器本身依然不依赖解析器。
 
 ## 一批逻辑路径，一次提交
 

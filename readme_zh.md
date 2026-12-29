@@ -10,9 +10,9 @@
 
 ```toml
 [dependencies]
-par-toml = "0.1"
+par-toml = "0.2"
 serde = { version = "1", features = ["derive"] }
-shiori-edit = "0.1"
+shiori-edit = "0.2"
 ```
 
 只做解析时添加 [`par-toml`](https://crates.io/crates/par-toml) 和 Serde 即可。[派生宏](https://crates.io/crates/par-toml-derive)已由 `par-toml` 导出。只做编辑时单独添加 [`shiori-edit`](https://crates.io/crates/shiori-edit) 即可。文件示例用 `tempfile` 创建临时目录，可用 `cargo add tempfile` 安装。
@@ -21,6 +21,7 @@ shiori-edit = "0.1"
 
 | 使用场景 | 入口 | 输入和内存 |
 | --- | --- | --- |
+| 流式筛选、聚合或按序消费 | `Parser::stream`、`Parser::rows` | 借用每条记录，无需保留完整文档 |
 | 批量写入逻辑路径 | `Document::batch_write` 或 `Batch::set` | 只为本批目标建立路径索引，同一表数组的稀疏修改可并行定位 |
 | 只改几处文本或导出一段 | [`shiori-edit`](https://github.com/ShirabeNetwork/Shiori/blob/main/edit/readme_zh.md) 的 `Editor` 与 `Plan` | 文件按需读取，保存补丁和有限的工作缓冲区 |
 | 借用内存或自定义存储 | `Editor::from_source`、`Plan::write_into`、`write_parallel`、`write_delta` | `ReadAt` 接入快照，输出到切片或并发的 `WriteAt` 目标 |
@@ -60,7 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-可以把 `Chunks<Route<'a>>` 换成 `Vec<Route<'a>>`。前者保留各块的分配，按原文顺序迭代，后者会在返回前合并成一段连续内存。无转义字符串可以借用原文。需要解码转义时用 `String`。
+可以把 `Chunks<Route<'a>>` 换成 `Vec<Route<'a>>`。前者保留各块的分配，按原文顺序迭代，后者会在返回前合并成一段连续内存。确定能借用原文时用 `&str`。需要持有解码后的文本时用 `String`。混合场景可以给 `std::borrow::Cow<'a, str>` 字段标注 `#[serde(borrow)]`，普通文本直接借用，转义后需要新存储时才分配。
 
 只需要结果时用 `par_toml::from_str::<Config>(text)` 或 `par_toml::from_slice::<Config>(bytes)`。没有固定结构时可用 `par_toml::Table` 或 `par_toml::Value`，由通用 TOML 语法解析各块。自定义线程数时用 `rayon::ThreadPoolBuilder` 建立可复用的线程池，在 `pool.install` 中调用解析器。库不会改全局线程池。
 
@@ -87,50 +88,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 选择文件加载方式
 
-`shiori-edit` 提供文件适配器，`par-toml` 仍直接解码借用的字节。两种模式使用同一个编辑规划器，输出时都保留文件克隆、差分写入和原子重命名。
+文件等实现 `Read + Send` 的输入用 `Parser::stream`，已有字节切片或字符串时用 `Parser::rows`。指定表数组的裸键名和记录类型，在记录类型上派生 `TomlRow` 即可。逐行消费时无需声明根结构体，也无需先把整批数据合并成 `Vec`。
 
-- `STREAM` 是默认值。编辑按需分块读，适合文件远大于内存、稀疏修改或者多轮操作。强类型消费可按完整的表数组记录分批解码。
-- `FULL` 在打开时读完整份输入。可以用 `editor.as_bytes()` 借用整份数据，保留跨记录的引用或解析任意文档布局。已有字节切片时直接用 `Editor::from_source(bytes)` 或 `Parser::parse_slice`，无需再复制一次。
+通过 `shiori-edit` 读取时，默认的 `STREAM` 按需读取，`editor.reader()` 提供顺序读取接口。`FULL` 打开文件时一次读完，`editor.as_bytes()` 可以直接借用原文。两种模式使用同一个编辑规划器，均支持差分写入和原子替换。
 
 ```rust
-use par_toml::{Parser, TomlDecode, TomlRow};
+use par_toml::{Parser, TomlRow};
 use serde::Deserialize;
-use shiori_edit::{Editor, STREAM, FULL};
+use shiori_edit::{Editor, FULL, STREAM};
 
 #[derive(Deserialize, TomlRow)]
 struct Item<'a> {
     name: &'a str,
-}
-
-#[derive(Deserialize, TomlDecode)]
-struct Items<'a> {
-    #[serde(borrow)]
-    #[parallel(rows)]
-    item: Vec<Item<'a>>,
+    active: bool,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("input.toml");
-    std::fs::write(&path, "[[item]]\nname = 'alpha'\n[[item]]\nname = 'beta'\n")?;
+    std::fs::write(&path, "[[item]]\nname = 'alpha'\nactive = true\n\
+                           [[item]]\nname = 'beta'\nactive = false\n")?;
+
     let parser = Parser::default();
     let input = Editor::open_with_mode(&path, STREAM)?;
-    input.for_each_row_batch("item", 8 * 1024 * 1024, |offset, bytes| {
-        let (items, _) = parser.parse_slice::<Items>(bytes).map_err(std::io::Error::other)?;
-        for item in items.item {
-            println!("{offset} {}", item.name);
-        }
-        Ok(())
-    })?;
+    parser.stream::<Item>("item", input.reader())
+        .batch_bytes(8 * 1024 * 1024)
+        .filter(|item| item.active)
+        .for_each_ordered(|ctx, item| println!("{} {}", ctx.batch_offset, item.name))?;
 
     let input = Editor::open_with_mode(&path, FULL)?;
-    let (all, _) = parser.parse_slice::<Items>(input.as_bytes().unwrap())?;
-    assert_eq!(all.item.len(), 2);
+    let bytes = input.as_bytes().unwrap();
+    let active = parser.rows::<Item>("item", bytes)
+        .filter(|item| item.active)
+        .count()?;
+    assert_eq!(active, 1);
+
+    let total = parser.rows::<Item>("item", bytes)
+        .map(|item| item.name.len())
+        .fold(|| 0usize, |n, _, len| *n += len)
+        .reduce(|a, b| a + b)?;
+    assert_eq!(total, 9);
     Ok(())
 }
 ```
 
-每个批次内用 Rayon 解码，回调按原文顺序消费。借用的结果只能在回调内使用。文件开头的元数据仅出现在第一个批次，必要时根据 `offset == 0` 选择不同的结构体。输入能放入窗口时一次交给解码器。需要分批时，文件末尾应是同名顶层表数组，前缀加首条记录和每一条独立记录都要放得进上限。无法找到完整记录边界时返回错误，已经执行的回调不会回滚。详见[加载方式和公平对照](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes_zh.md)。
+第一条流水线输出 `0 alpha`。`ctx.batch_offset` 表示当前批次在文件中的起始字节偏移，同批记录共享这个值。后两次内存查询各自解码一次输入。
+
+| 需要的语义 | 入口 |
+| --- | --- |
+| 按原文顺序输出或更新外部状态 | `for_each_ordered` 按原文顺序调用闭包，写入可能失败时用 `try_for_each_ordered` |
+| 独立处理每条记录 | `par_for_each` 或 `try_par_for_each` 允许工作线程并发调用闭包，不保证顺序 |
+| 计数或聚合 | `filter(...).count()` 或 `fold(init, step).reduce(merge)` 先局部累积。初值应为单位元，合并操作应满足结合律 |
+| 文件开头的元数据 | 消费前调用 `.metadata::<Header>()?`，得到元数据和可继续消费的行 |
+
+选择最终操作时显式声明顺序。`for_each_ordered` 让调用线程按原文顺序执行回调，解码、`filter` 和 `map` 仍可并行。建议把写文件等副作用放在最终回调里。闭包可以捕获只读配置，逐条加锁或修改共享原子变量可能限制并行度。
+
+流式输入的借用只能在回调内使用，元数据需要拥有自己的数据。直接用 `rows` 读取内存时，元数据和结果都可以保留指向原文的引用。需要嵌套表或自定义 Serde 行为时，在记录类型的 `#[derive(Deserialize, TomlRow)]` 下添加 `#[parallel(serde)]`。
+
+**从 0.1 迁移**时，用 `parser.stream::<Item>("item", editor.reader())` 取代 `Editor::for_each_row_batch` 和回调内的解析循环。只需解析时可以直接传 `std::fs::File::open(path)?`。需要完整文档或处理混合布局时继续用 `parse_slice` 或 `parse_str`。
+
+流式输入适用于可选元数据后跟同名顶层表数组记录的文档。建议在行首使用标准 `[[item]]` 表头。解析器交替使用两个读取窗口，默认每个 8 MiB。元数据与第一个表头、每条记录及其后的注释都应分别放得进窗口。较长时增大 `batch_bytes`。出错时不会回滚已执行的回调，并行回调可能已经处理了后面的记录。[逐行处理基准](benchmarks/readme_zh.md#解码筛选并统计记录)对比了保序消费、无序并行、归约与原来的循环。
 
 ## 直接修改文件
 
@@ -164,19 +181,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `#[parallel(array)]` | `Vec<T>` 或 `Chunks<T>` | 末尾的根级数组，可单行或多行，按逗号分块 |
 | `#[parallel(tables)]` | `BTreeMap<String, T>` | 末尾的 `[group.name]` 子表，按子键合并，碰撞时回退 |
 
-首版每个根结构指定一个大字段。其前的元数据用 Serde 解码，探测窗口为 1 MiB。表头以行首、裸键和标准括号拼写匹配。其他布局、多个根键交错、超长跨块值等可能回到整份 `toml::from_slice` 或 `toml::from_str`，耗时和峰值内存会相应增加。没有对任意 100 MiB 输入作延迟保证。
+每个根结构指定一个大字段。其前的元数据用 Serde 解码，探测窗口为 1 MiB。表头以行首、裸键和标准括号拼写匹配。其他布局、多个根键交错、超长跨块值等可能回到整份 `toml::from_slice` 或 `toml::from_str`，耗时和峰值内存会相应增加。没有对任意 100 MiB 输入作延迟保证。
 
-`TomlRow` 支持具名字段、裸键、`rename`、`default`、`borrow`、`Option`、布尔、常用整数、浮点、`&str`、`String`、本地日期、定长数组和 `Vec`。常见的 `key = value` 按声明顺序直接匹配，字段乱序时使用静态分派。转义、非常规数值、嵌套表或其他语法交给块内的通用解析器。需要自定义 Serde 行为时选 `serde_rows`。由于边界失败可能触发重试，自定义反序列化逻辑应避免外部副作用。
+`TomlRow` 支持具名字段、`rename`、`default`、`borrow`、`Option`、布尔、常用整数、浮点、字符串、本地日期、定长数组和 `Vec`。常见的 `key = value` 按声明顺序直接匹配，字段乱序或键名带引号时使用生成的字段分派。非常规数值、嵌套表或自定义 Serde 行为仍可能需要通用解析器。可在记录类型上标注 `#[parallel(serde)]`，或在根字段上标注 `#[parallel(serde_rows)]` 显式选择它。
 
-## 同步和边界
+## 字符串解码与同步
 
-- 每个任务按自己的编号计算左右两个候选切点。相邻任务重复一次有界查找，得到同一个切点。常规路径只在最后收集一次有序结果，无全文件结构索引、逐行任务、逐行锁或原子计数。Rayon 内部仍有任务调度与合并同步。
-- 目标块大小默认为 256 KiB，小于两个目标块时直接在当前线程执行。可用 `Parser::default().block_bytes(n)` 调节。字节入口在块内使用 simdutf8 验证，边界搜索使用 memchr。
-- 候选表头必须有完整的前缀和完整的块。每个数据块只允许同一个顶层表数组，前缀不能已定义同名键。纯注释块也检查控制字符。普通表禁止跨块重开父表，有重叠子树就交由整份解析器处理。
-- 数组切点保留前一个元素的逗号。每块独立检查元素与分隔符。带注释的数组体交给通用解析器。多行字符串中的伪表头、字符串内部的逗号都可能造成局部失败，此时会丢弃相邻块的推测结果再合并解析。全文件最多八次局部重试。
-- `Stats.path` 标记 `Direct`、`BlockParser`、`Tables` 或 `Reference`。`blocks` 和 `general_blocks` 表示最终采用的分块数与其中走通用语法的块数。整份回退保留原始错误位置。
+- 生成的解码器直接处理 [TOML 1.1 的四种字符串](https://toml.io/en/v1.1.0#string)。工作线程借鉴 [cuJSON 的转义引号算法](https://github.com/AutomataLab/cuJSON/blob/master/cujson/parse_standard_json.cu#L692-L750)，用局部位图区分引号和被转义的数据。每次处理 16 字节，向下一组传递一位状态，同一轮完成 Unicode 标量解码和多行续行处理。字面量字符串原样保留反斜杠。
+- 表数组和一维字符串数组复用边界检查。工作线程并行提出候选切点，确认后再交付，因此字符串内的伪表头和逗号不会切断值。解码器无需全文件字符位图或逐行同步。保序回调按块协调，无序消费与归约直接在解码循环中执行。
+- 目标块大小默认为 256 KiB，可以用 `Parser::default().block_bytes(n)` 调节。STREAM 可在每个窗口内进一步细分任务。各工作线程用 `simdutf8` 验证字节输入。文档前缀必须完整，不能已定义同名数组。每个记录块都应属于同一个顶层表数组。
+- 普通表和数值数组遇到不确定的切点时最多局部重试八次。根数组内有注释或表的子树存在重叠时，可能需要整份解析。自定义反序列化逻辑在交付前可能重试，应避免写入等副作用。
+- 逐行消费后可查看 `RowStats::general_rows`。完整文档的 `Stats::path` 标记 `Direct`、`BlockParser`、`Tables` 或 `Reference`。支持的字符串字段不会因为合法转义而回落。遇到非法输入时仍可使用通用解析器报告错误。
 
 ## 实测摘要
+
+### Shiori 0.2 · Apple M4 逐行消费
+
+10 线程处理 100 MiB 密集样本，解码并筛选计数。预载内存后归约用时 **9.54 ms**。系统文件缓存预热后，8 MiB 窗口的 STREAM 用时 **13.75 ms**，峰值 RSS 为 **19.28 MiB**。改用保序回调后，STREAM 用时 14.62 ms。六种方法均命中 125,765 条记录。
+
+![10 线程筛选计数。流式归约用时 13.75 ms，Vec 循环为 36.79 ms，toml-spanner 的 Rayon 适配器为 50.71 ms。](benchmarks/charts/zh/m4-rows.png)
+
+另一组 10 MiB 样本的每条记录都含转义字符串。保序回调用位图解码耗时 **3.41 ms**，强制每条调用通用解析器耗时 29.57 ms。已知记录长度的 toml-spanner 适配器用时 2.72 ms。[转义专项](benchmarks/charts/zh/m4-escapes.png) · [线程扩展](benchmarks/charts/zh/m4-scale-rows.png) · [方法和原始记录](benchmarks/readme_zh.md#解码筛选并统计记录)
+
+以下早期实验测量完整文档、文件编辑等不同任务，其中 STREAM 解码使用 0.1 的分批读取器。
 
 ### 对齐文件加载方式
 
@@ -218,7 +245,7 @@ cargo test --locked --workspace --release
 cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
 
-测试通过 `toml-test-data` 加载 [toml-test](https://github.com/toml-lang/toml-test) 的 TOML 1.1 测试集。218 份合法文档对照 `toml` 的 Serde 解析结果。494 份非法文档对照错误消息和字节范围。另把 280 个原始字符串值嵌入强类型行，覆盖复杂转义和不同的分块边界。编辑器检查合法文件的 696 个值、起始行和原文保留，非法文件测试原样读出和校验失败时保留旧目标。
+测试通过 `toml-test-data` 加载 [toml-test](https://github.com/toml-lang/toml-test) 的 TOML 1.1 测试集。218 份合法文档对照 `toml` 的 Serde 解析结果。494 份非法文档对照错误消息和字节范围。提取的 280 个字符串值在完整强类型文档、内存逐行和 STREAM 中都走直接解码。测试还穷举了 65,536 种反斜杠位图及各自的两种输入进位。编辑器检查合法文件的 696 个值、起始行和原文保留，非法文件测试原样读出和校验失败时保留旧目标。
 
 运行基准需要额外生成两个样本。样本和第三方 C++ 头文件不随仓库分发。构建和测试都不执行下列脚本。
 

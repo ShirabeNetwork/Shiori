@@ -13,7 +13,7 @@ pub use batch::{Batch, BatchValue, Date, Datetime, Document, Key, Section};
 pub use index::{Location, ValueIndex};
 pub use output::{SaveOptions, SaveStats, WriteAt};
 pub use scan::{Assignment, quote};
-pub use source::{FileSource, LoadMode, ReadAt};
+pub use source::{FileSource, LoadMode, ReadAt, Reader};
 use std::io::{self, ErrorKind, Write};
 use std::ops::Range;
 

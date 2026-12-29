@@ -1,3 +1,5 @@
+![Shiori — A CPU-parallel, streaming TOML parsing and editing library for Rust](https://raw.githubusercontent.com/ShirabeNetwork/Shiori/main/assets/shiori.png)
+
 # Shiori · par-toml
 
 [English](#english) ｜ [中文](#中文)
@@ -8,12 +10,12 @@ Decode large TOML arrays and tables in parallel on the CPU. Shiori generates a d
 
 ```toml
 [dependencies]
-par-toml = "0.1"
+par-toml = "0.2"
 serde = { version = "1", features = ["derive"] }
 ```
 
 ```rust
-use par_toml::{TomlDecode, TomlRow};
+use par_toml::{Parser, TomlRow};
 use serde::Deserialize;
 
 #[derive(Deserialize, TomlRow)]
@@ -21,28 +23,33 @@ struct Item {
     id: u64,
 }
 
-#[derive(Deserialize, TomlDecode)]
-struct Catalog {
-    #[parallel(rows)]
-    item: Vec<Item>,
-}
-
-fn main() -> Result<(), par_toml::Error> {
-    let catalog: Catalog = par_toml::from_str("[[item]]\nid = 7\n")?;
-    assert_eq!(catalog.item[0].id, 7);
+fn main() -> Result<(), par_toml::RowsError> {
+    let data = "[[item]]\nid = 7\n[[item]]\nid = 23\n";
+    let threshold = 10;
+    let count = Parser::default()
+        .rows::<Item>("item", data)
+        .filter(|item| item.id >= threshold)
+        .count()?;
+    assert_eq!(count, 1);
     Ok(())
 }
 ```
 
-Use `Chunks<T>` to iterate over ordered blocks without merging them into a single `Vec<T>`. Use `#[parallel(serde_rows)]` for rows with custom Serde behavior. For bounded input windows, incremental edits or parallel file output, pair the parser with [shiori-edit](https://crates.io/crates/shiori-edit).
+For files and other readers, use `Parser::default().stream::<Item>("item", reader)`. Choose `for_each_ordered` for ordered output, `par_for_each` for independent work and `fold(...).reduce(...)` for block-local aggregation. Use `#[parallel(serde)]` on a row with custom Serde behavior.
+
+For string fields, `String` owns the decoded text. Use `#[serde(borrow)]` with `std::borrow::Cow<'a, str>` to borrow plain text and own escaped values. All four TOML string forms are decoded directly.
+
+To keep a complete document, derive `TomlDecode` on the root and mark its large field with `#[parallel(rows)]`. Use `Chunks<T>` for ordered blocks or `Vec<T>` for a contiguous result. For incremental edits or parallel file output, pair the parser with [shiori-edit](https://crates.io/crates/shiori-edit).
 
 [English guide](https://docs.rs/crate/par-toml/latest/source/README.md) · [Parser API](https://docs.rs/par-toml/latest/par_toml/) · [Examples and benchmarks](https://docs.rs/crate/par-toml/latest/source/examples/)
 
 ## 中文
 
-Shiori 在 CPU 上并行解码大型 TOML 数组和表。上例在根结构体上派生 `TomlDecode`，用 `#[parallel(rows)]` 指定主要字段，再通过 `TomlRow` 直接构造记录。无转义字符串可以借用原文。分块边界存在歧义时，解析器可以回退到完整 TOML 解析。
+Shiori 在 CPU 上并行解码大型 TOML 数组和表。上例对内存中的 `[[item]]` 记录筛选计数。文件等输入可以直接用 `Parser::default().stream::<Item>("item", reader)`。按序输出用 `for_each_ordered`，独立任务用 `par_for_each`，分块聚合用 `fold(...).reduce(...)`。需要自定义 Serde 行为时，在行类型上标注 `#[parallel(serde)]`。
 
-用 `Chunks<T>` 可以按原文顺序迭代，省去合并到连续 `Vec<T>` 的开销。需要自定义 Serde 行为时使用 `#[parallel(serde_rows)]`。要分批读取、局部编辑或并行输出文件，可配合 [shiori-edit](https://crates.io/crates/shiori-edit) 使用。
+字符串字段可用 `String` 持有解码结果，也可在 `std::borrow::Cow<'a, str>` 上标注 `#[serde(borrow)]` 借用普通文本，按需分配转义后的内容。四种 TOML 字符串都可以直接解码。
+
+需要完整文档时，在根结构体派生 `TomlDecode`，用 `#[parallel(rows)]` 指定主要字段。`Chunks<T>` 保留有序分块，`Vec<T>` 提供连续的结果。要局部编辑或并行输出文件，可配合 [shiori-edit](https://crates.io/crates/shiori-edit) 使用。
 
 [中文使用说明](https://docs.rs/crate/par-toml/latest/source/readme_zh.md) · [解析 API](https://docs.rs/par-toml/latest/par_toml/)
 

@@ -1,3 +1,5 @@
+![Shiori — A CPU-parallel, streaming TOML parsing and editing library for Rust](https://raw.githubusercontent.com/ShirabeNetwork/Shiori/main/assets/shiori.png)
+
 # Shiori · shiori-edit
 
 [English](#english) ｜ [中文](#中文)
@@ -29,6 +31,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Use `Document::open(path)?.batch_write(...)` to commit edits to an existing file. `STREAM` reads on demand by default. Choose `FULL` for a contiguous input buffer. Raw range edits require valid boundaries. Use `Plan::save_checked` if you need to validate the entire result before saving.
 
+In 0.2, `editor.reader()` exposes the original snapshot through `std::io::Read`. To migrate from `for_each_row_batch`, pass this reader to `par_toml::Parser::stream` and choose the order of your row callback explicitly. The editor works independently of the parser.
+
 [English guide](https://docs.rs/crate/shiori-edit/latest/source/README.md) · [Editor API](https://docs.rs/shiori-edit/latest/shiori_edit/) · [Parallel parser](https://crates.io/crates/par-toml)
 
 ## 中文
@@ -36,6 +40,8 @@ Use `Document::open(path)?.batch_write(...)` to commit edits to an existing file
 按逻辑路径、键、行号或字节范围修改大型 TOML，保留没有改动的注释和格式。上例直接借用原文，将日期写到另一个缓冲区。编辑无需构建整份文档树。
 
 用 `Document::open(path)?.batch_write(...)` 提交对现有文件的一批修改，最后原子替换。默认 `STREAM` 按需读取，`FULL` 在打开时完整读入。直接操作字节范围时请自行选择边界。需要在保存前校验整份结果时，使用 `Plan::save_checked`。
+
+从 0.2 起，`editor.reader()` 通过 `std::io::Read` 提供原始快照。原来使用 `for_each_row_batch` 的代码可以将这个读取器交给 `par_toml::Parser::stream`，并显式选择行回调的执行顺序。编辑器仍可独立使用。
 
 [中文使用说明](https://docs.rs/crate/shiori-edit/latest/source/readme_zh.md) · [编辑 API](https://docs.rs/shiori-edit/latest/shiori_edit/)
 

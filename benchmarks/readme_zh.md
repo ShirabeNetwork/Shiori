@@ -4,10 +4,50 @@
 
 | 实验 | 延迟图（PNG） |
 | --- | --- |
+| M4 逐行处理 | [筛选计数](charts/zh/m4-rows.png) · [线程扩展](charts/zh/m4-scale-rows.png) · [转义字符串](charts/zh/m4-escapes.png) |
 | 文件加载 | [解码](charts/zh/modes-decode.png) · [单线程定位](charts/zh/modes-lookup-1.png) · [4 线程定位](charts/zh/modes-lookup-4.png) · [保存](charts/zh/modes-save.png) |
 | Linux 锁页 | [解码](charts/zh/linux-decode.png) · [定位](charts/zh/linux-lookup.png) · [内存输出](charts/zh/linux-output.png) · [ext4 与 tmpfs](charts/zh/linux-files.png) |
 | M4 基线对照 | [强类型 Vec](charts/zh/m4-decode.png) · [文档树](charts/zh/m4-tree.png) · [定位](charts/zh/m4-plan.png) · [保存](charts/zh/m4-save.png) · [写入并发度](charts/zh/m4-writers.png) |
 | M4 线程扩展 | [解码](charts/zh/m4-scale-decode.png) · [定位](charts/zh/m4-scale-lookup.png) · [克隆并修改](charts/zh/m4-scale-clone.png) · [整份重写](charts/zh/m4-scale-rewrite.png) |
+
+## 解码、筛选并统计记录
+
+[逐进程结果](m4-rows.txt) · [脚本](rows.py) · [行处理实现](../examples/consumption/mod.rs) · [toml-spanner 适配器](../examples/spanner/mod.rs)
+
+这组测试统计 `active = true` 且 `tags[0] == "team"` 的记录。用 Serde 单独解析完整文件，在 627,991 条记录中找到 125,765 条匹配。每次计时都要求结果相同。各实现都解码同样的七个记录字段，忽略文件元数据，最终返回一个计数。内存组在计时前读入全文件。STREAM 每次重新打开文件，用 8 MiB 窗口读取。系统文件缓存已经预热，内存未锁页。
+
+![六种方法在预载内存和 STREAM 两种输入下的筛选计数延迟与峰值内存。](charts/zh/m4-rows.png)
+
+10 线程局部归约在预载内存组用时 **9.542 ms**，STREAM 用时 **13.747 ms**，流式峰值 RSS 为 19.28 MiB，手写循环为 33.77 MiB。STREAM 归约的三个进程各自的中位数分布在 13.306 至 14.306 ms。流式保序回调连同读取用时 14.618 ms。10 线程归约在内存和流式组的平均用核数分别为 9.03 和 7.65，相对各自单线程加速 5.66 倍和 4.45 倍。
+
+手写 `Vec` 循环也用本次构建的 0.2 解码器，先合并解码结果再计数。流式组用原先 `shiori-edit` 0.1.0 的分批读取器。这组实验比较同一版本下不同的消费方式。`Chunks` 保留各块的分配，随后再用 Rayon 并行统计。toml-spanner 用自己的派生宏，按这个样本中没有歧义的表头分块，每个工作线程算完小计就释放该块的内存。`par_for_each` 示例每命中一次就递增共享原子计数器，这部分同步成本来自示例回调。单纯计数时用局部累加器可以避免争用。
+
+为了给手写分块和 toml-spanner 尽可能有利的条件，流式组允许它们直接按样本中的换行和表头切分 8 MiB 缓冲区。这种捷径不能处理多行字符串中的伪表头。新行 API 使用两个交替的读取窗口，可以在解码的同时预读后续数据，并检查候选边界。
+
+![归约操作在 1、4、10 线程下的延迟、加速比与平均用核数。](charts/zh/m4-scale-rows.png)
+
+测试使用 Apple M4，各配置轮换顺序并分别启动三个进程。每个进程预热一次，计时九次。图中延迟取三个进程中位数的中位数，峰值 RSS 与 CPU 时间除以墙钟时间的比值取对应进程的结果。解析器分块目标为 256 KiB，新的流式接口可按工作线程数进一步减小分块。后文早期解码实验的输出结构不同，也没有筛选这一步。
+
+生成密集样本后，在仓库根目录运行以下命令。
+
+```sh
+cargo build --release --locked --example throughput
+python3 benchmarks/rows.py
+```
+
+## 转义密集的字符串
+
+[原始记录](m4-escapes.txt) · [样本与消费方式](../examples/shapes.rs) · [位图与解码器](../src/quoted.rs)
+
+![10 线程处理转义字符串。位图保序解码用时 3.41 ms，相同回调调用通用解析器用时 29.57 ms，按定长分块的 toml-spanner 用时 2.72 ms。](charts/zh/m4-escapes.png)
+
+内存样本把一条 54 字节记录重复 194,180 次，共 10,485,720 字节。每条字符串含 UTF-8 文本、转义空白、引号、反斜杠和两位、四位、八位十六进制转义。五种方法解码后的字节总数均为 3,495,240，与单独运行的整份 Serde 解析一致。每个进程按方法和线程数分别预热一次、计时七次，图中取三个进程中位数的中位数和对应样本的 CPU 时间与墙钟时间之比。
+
+10 线程用位图直接解码到 `String`，映射到字节长度再按序相加，用时 3.411 ms。用 `#[parallel(serde)]` 强制每条记录调用完整语法解析器，相同回调用时 29.571 ms。两者分别有 0 条和 194,180 条记录经过通用解析。8.67 倍的差距仅对应这个逐条解析的对照，不能用于推算整份 Serde 的性能。
+
+本项最快的是 toml-spanner，耗时 2.720 ms。适配器利用已知行宽把完整记录按约 256 KiB 分给 Rayon，从块内内存池借用解码后的字符串，返回局部总和。Shiori 自行识别边界，每条记录持有一个 `String`。局部归约用时 3.490 ms，完整 `Vec` 加循环为 5.090 ms。这个重复度很高的样本只用于考察字符串处理，实际混合文件应单独测试。
+
+运行三次 `cargo run --release --locked --example shapes -- escaped` 即可复现，无需外部文件。下文的早期实验使用不同负载，流式解码基于旧版分批读取器。
 
 ## 对齐文件加载方式
 

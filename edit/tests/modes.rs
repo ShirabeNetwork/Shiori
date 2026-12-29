@@ -1,7 +1,7 @@
 use shiori_edit::{Document, Editor, FULL, ReadAt, STREAM, SaveOptions};
-use std::io;
+use std::fs;
+use std::io::{self, Read};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::{fs, ops::Range};
 
 struct Counted<'a> {
     input: &'a [u8],
@@ -52,14 +52,7 @@ fn both_loaders_support_slices_atomic_saves_and_stale_input_detection() -> io::R
         assert_eq!(fs::read_to_string(&out)?, "s = 'longer' # note\r\n");
         fs::write(&path, "")?;
         let empty = Editor::open_with_mode(&path, mode)?;
-        let mut called = false;
-        empty.for_each_row_batch("r", 1, |off, bytes| {
-            assert_eq!(off, 0);
-            assert!(bytes.is_empty());
-            called = true;
-            Ok(())
-        })?;
-        assert!(called);
+        assert_eq!(empty.reader().read(&mut [0; 4])?, 0);
     }
     Ok(())
 }
@@ -131,84 +124,33 @@ fn cached_document_tracks_shifted_headers_and_discards_external_changes() -> io:
 }
 
 #[test]
-fn streaming_callbacks_use_whole_rows_across_fake_headers_and_utf8() -> io::Result<()> {
-    let first = "title = 'abc'\r\n";
-    let row = "[[r]]\r\ns = \"\"\"雪\\\"\r\n[[r]]\r\ns = 'bad'\r\n\"\"\"\r\n";
-    let text = format!("{first}{}", row.repeat(31));
-    for limit in first.len() + row.len()..first.len() + row.len() * 3 {
-        let ed = Editor::from_source(Counted::new(text.as_bytes()));
-        let mut ranges: Vec<Range<usize>> = Vec::new();
-        let mut n = 0;
-        ed.for_each_row_batch("r", limit, |offset, bytes| {
-            let at = offset as usize;
-            assert_eq!(at, ranges.last().map_or(0, |r| r.end));
-            assert!(bytes.len() <= limit);
-            assert_eq!(bytes, &text.as_bytes()[at..at + bytes.len()]);
-            let table: toml::Table = toml::from_slice(bytes).unwrap();
-            let rows = table["r"].as_array().unwrap();
-            assert!(
-                rows.iter()
-                    .all(|row| row["s"].as_str().unwrap().contains("[[r]]"))
-            );
-            n += rows.len();
-            ranges.push(at..at + bytes.len());
-            Ok(())
-        })?;
-        assert_eq!(n, 31);
-        assert!(ranges.len() > 1);
-        assert_eq!(ranges.last().unwrap().end, text.len());
-        assert_eq!(ed.source().bytes.load(Ordering::Relaxed), text.len());
+fn readers_return_original_bytes_and_check_the_snapshot_at_both_ends() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("input");
+    let text = "[[r]]\nx = 1\n".repeat(20_000);
+    for mode in [STREAM, FULL] {
+        fs::write(&path, &text)?;
+        let mut ed = Editor::open_with_mode(&path, mode)?;
+        ed.replace(0..5, "# staged")?;
+        let mut copy = String::new();
+        assert_eq!(ed.reader().read_to_string(&mut copy)?, text.len());
+        assert!(copy == text);
+
+        // Two readers keep independent positions.
+        let (mut a, mut b) = (ed.reader(), ed.reader());
+        let (mut x, mut y) = ([0; 7], [0; 3]);
+        assert_eq!((a.read(&mut x)?, b.read(&mut y)?), (7, 3));
+        assert_eq!((&x, &y), (b"[[r]]\nx", b"[[r"));
+
+        fs::write(&path, "changed = true")?;
+        assert!(ed.reader().read(&mut x).is_err());
+        let mut rest = Vec::new();
+        assert!(a.read_to_end(&mut rest).is_err());
     }
-    let ed = Editor::from_source(Counted::new(text.as_bytes()));
-    assert!(
-        ed.for_each_row_batch("r", row.len(), |_, _| panic!())
-            .is_err()
-    );
-    let full = Editor::from_source(text.as_bytes());
-    full.for_each_row_batch("r", 1, |offset, bytes| {
-        assert_eq!(offset, 0);
-        assert_eq!(bytes, text.as_bytes());
-        Ok(())
-    })?;
-    Ok(())
-}
 
-#[test]
-fn errors_stop_the_stream_and_mixed_tables_never_silently_disappear() -> io::Result<()> {
-    let text = "[[r]]\nx=1\n".repeat(12) + "[[other]]\nx=1\n";
     let ed = Editor::from_source(Counted::new(text.as_bytes()));
-    assert!(ed.for_each_row_batch("r", 20, |_, _| Ok(())).is_err());
-    assert!(ed.for_each_row_batch("r", 0, |_, _| Ok(())).is_err());
-    let mut calls = 0;
-    let err = ed
-        .for_each_row_batch("r", 20, |_, _| {
-            calls += 1;
-            Err(io::Error::other("stop"))
-        })
-        .unwrap_err();
-    assert_eq!(calls, 1);
-    assert_eq!(err.to_string(), "stop");
-    Ok(())
-}
-
-#[test]
-fn parallel_stream_cut_inside_a_multiline_literal_is_repaired() -> io::Result<()> {
-    let line = "[[r]]\nx = 5\n";
-    let mut text = line.repeat(100_000);
-    let at = text.len();
-    let tricky = "[[r]]\nx = '''a\n[[r]]\nx = 0\n'''\n";
-    text.push_str(tricky);
-    text.push_str(&line.repeat(100_000));
-    let ed = Editor::from_source(Counted::new(text.as_bytes()));
-    let mut cuts = Vec::new();
-    ed.for_each_row_batch("r", at + tricky.find("x = 0").unwrap(), |offset, bytes| {
-        cuts.push(offset as usize);
-        assert_eq!(
-            bytes,
-            &text.as_bytes()[offset as usize..offset as usize + bytes.len()]
-        );
-        Ok(())
-    })?;
-    assert_eq!(cuts[1], at);
+    let mut buf = vec![0; text.len() + 10];
+    assert_eq!(ed.reader().read(&mut buf)?, text.len());
+    assert_eq!(ed.source().largest.load(Ordering::Relaxed), text.len());
     Ok(())
 }

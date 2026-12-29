@@ -1,7 +1,8 @@
 use crate::{
     Chunks, Input, Parser, Path, Stats, Table, TomlDecode, Value,
     row::{Cursor, Field},
-    split,
+    rows::scan::Layout,
+    split::{self, Walk},
 };
 use memchr::{memmem, memrchr};
 use serde::Deserialize;
@@ -11,7 +12,7 @@ use toml::{
     de::{DeArray, DeTable, DeValue, ValueDeserializer},
 };
 
-fn bare(key: &str) -> bool {
+pub(crate) fn bare(key: &str) -> bool {
     !key.is_empty()
         && key
             .bytes()
@@ -74,7 +75,7 @@ fn direct_rows<'a, T>(
 
 // Rebase Serde's Spanned<T> values and keys into the original blob before
 // passing the fragment to a user-provided Deserialize implementation.
-fn absolute<'a>(item: Spanned<DeValue<'a>>, base: usize) -> Spanned<DeValue<'a>> {
+pub(crate) fn absolute<'a>(item: Spanned<DeValue<'a>>, base: usize) -> Spanned<DeValue<'a>> {
     let span = item.span();
     let value = match item.into_inner() {
         DeValue::Array(a) => DeValue::Array(a.into_iter().map(|v| absolute(v, base)).collect()),
@@ -111,10 +112,9 @@ fn one_key<'a, T: Deserialize<'a>>(s: &'a str, name: &str, base: usize) -> Optio
     T::deserialize(ValueDeserializer::from(value)).ok()
 }
 
-/// Complete shards begin with a new element of exactly one top-level AoT.
-/// A cut inside a string/array leaves an incomplete *preceding* fragment.
-/// Its parse must fail. No assumption about independently valid suffixes
-/// is needed. A secondary root anywhere in a shard invalidates this plan.
+/// Use the same proven record boundaries as the callback API, including
+/// when multiline strings contain header text. A secondary root anywhere
+/// in a shard invalidates this plan.
 pub fn rows<'a, D: Deserialize<'a>, T: Deserialize<'a> + Send>(
     input: Input<'a>,
     parser: Parser,
@@ -133,31 +133,28 @@ fn decode_rows<'a, D: Deserialize<'a>, T: Deserialize<'a> + Send, const REBASE_S
     name: &'a str,
     read: impl Fn(&mut Cursor<'a>) -> Option<T> + Sync,
 ) -> Option<(D, Chunks<T>, Stats)> {
-    if !bare(name) {
-        return None;
-    }
-    let marker = format!("\n[[{name}]]");
-    let header = &marker[1..];
+    let layout = Layout::new(name).ok()?;
+    let header = layout.header();
     let bytes = input.bytes();
-    let at = start(bytes, marker.as_bytes())?;
+    let probe = &bytes[..bytes.len().min(1024 * 1024)];
+    let bom = if probe.starts_with(b"\xef\xbb\xbf") {
+        3
+    } else {
+        0
+    };
+    let Walk::Boundary(at) = layout.follow(probe, bom, bom) else {
+        return None;
+    };
     let doc = prefix(input.text(0..at)?, name, DeValue::Array(DeArray::new()))?;
-    let blocks = split::lines(
-        input,
-        at..bytes.len(),
-        parser,
-        marker.as_bytes(),
-        |s, base| {
-            if let Some(rows) = direct_rows(s, header, &read) {
-                return Some((rows, false));
-            }
-            // A single escape, nested table or uncommon scalar costs one block.
-            if !s.starts_with(header) {
-                return None;
-            }
-            let offset = if REBASE_SPANS { base } else { 0 };
-            Some((one_key::<Vec<T>>(s, name, offset)?, true))
-        },
-    )?;
+    let cuts = layout.cuts(bytes, at, true, parser.block_bytes);
+    let blocks = cuts.decode(input, |s, base| {
+        if let Some(rows) = direct_rows(s, header, &read) {
+            return Some((rows, false));
+        }
+        // Unusual scalars, nested tables or custom Serde behavior.
+        let offset = if REBASE_SPANS { base } else { 0 };
+        Some((one_key::<Vec<T>>(s, name, offset)?, true))
+    })?;
     let general = blocks.iter().filter(|(_, slow)| *slow).count();
     let stats = Stats {
         blocks: blocks.len(),

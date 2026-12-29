@@ -1,10 +1,12 @@
+![Shiori — A CPU-parallel, streaming TOML parsing and editing library for Rust](https://raw.githubusercontent.com/ShirabeNetwork/Shiori/main/assets/shiori.png)
+
 # Shiori · par-toml-derive
 
 [English](#english) ｜ [中文](#中文)
 
 ## English
 
-`TomlDecode` selects the large field to decode in parallel. `TomlRow` generates the decoder for one row of a TOML array of tables. Import both macros from [par-toml](https://crates.io/crates/par-toml), which selects the matching version automatically.
+`TomlRow` generates a record decoder for `Parser::rows` and `Parser::stream`. For a complete document, `TomlDecode` selects the large field to decode in parallel. Import the macros from [par-toml](https://crates.io/crates/par-toml), which selects the matching version automatically.
 
 ```sh
 cargo add par-toml
@@ -37,7 +39,7 @@ fn main() -> Result<(), par_toml::Error> {
 
 ## 中文
 
-`TomlDecode` 选择需要并行解析的主要字段，`TomlRow` 为表数组的每条记录生成解码器。直接从 [par-toml](https://crates.io/crates/par-toml) 导入这两个宏，Cargo 会自动选择匹配版本。需要自定义 Serde 行为时使用 `#[parallel(serde_rows)]`，记录类型只需派生 `Deserialize`。
+`TomlRow` 为 `Parser::rows` 和 `Parser::stream` 生成记录解码器。需要完整文档时，用 `TomlDecode` 选择并行解码的主要字段。直接从 [par-toml](https://crates.io/crates/par-toml) 导入宏，Cargo 会自动选择匹配版本。
 
 [中文使用说明](https://docs.rs/crate/par-toml-derive/latest/source/readme_zh.md) · [解析 API](https://docs.rs/par-toml/latest/par_toml/)
 

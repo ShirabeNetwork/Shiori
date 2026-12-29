@@ -1,6 +1,7 @@
-//! Two synthetic layouts with no external fixtures.
-use par_toml::{Chunks, Parser, Stats, TomlDecode};
-use rayon::ThreadPoolBuilder;
+//! Synthetic layouts with no external fixtures. Pass `escaped` for the string workload.
+use cpu_time::ProcessTime;
+use par_toml::{Chunks, Parser, TomlDecode, TomlRow};
+use rayon::{ThreadPoolBuilder, prelude::*};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fmt::Write, hint::black_box, time::Instant};
 
@@ -22,7 +23,12 @@ struct Groups<'a> {
     group: BTreeMap<String, Entry<'a>>,
 }
 
-fn bench(name: &str, s: &str, run: impl Fn(&[u8]) -> (usize, Stats) + Sync, expected: usize) {
+fn bench<S: std::fmt::Debug + Send>(
+    name: &str,
+    s: &str,
+    run: impl Fn(&[u8]) -> (usize, S) + Sync,
+    expected: usize,
+) {
     for threads in [1, 4, 10] {
         let pool = ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -32,21 +38,136 @@ fn bench(name: &str, s: &str, run: impl Fn(&[u8]) -> (usize, Stats) + Sync, expe
         assert_eq!(n, expected);
         let mut times = Vec::new();
         for _ in 0..7 {
+            let cpu = ProcessTime::now();
             let start = Instant::now();
             let (count, _) = pool.install(|| run(black_box(s.as_bytes())));
-            times.push(start.elapsed());
+            times.push((start.elapsed(), cpu.elapsed()));
             assert_eq!(count, n);
         }
         times.sort();
+        let (wall, cpu) = times[3];
         println!(
-            "{name} t={threads} bytes={} n={n} median={:.3}ms {stats:?}",
+            "{name} t={threads} bytes={} n={n} median={:.3}ms cpu/wall={:.2} {stats:?}",
             s.len(),
-            times[3].as_secs_f64() * 1000.
+            wall.as_secs_f64() * 1000.,
+            cpu.as_secs_f64() / wall.as_secs_f64()
         );
     }
 }
 
+fn escaped() {
+    #[derive(Deserialize, TomlRow)]
+    struct Message {
+        text: String,
+    }
+    #[derive(Deserialize, TomlDecode)]
+    struct Messages {
+        #[parallel(rows)]
+        entry: Vec<Message>,
+    }
+    let row = r#"[[entry]]
+text = "café \n\t\x21\u96ea\U0001F345\"\\"
+"#;
+    let input = row.repeat(10 * 1024 * 1024 / row.len());
+    let sum = |doc: Messages| doc.entry.into_iter().map(|r| r.text.len()).sum::<usize>();
+    let expected = sum(toml::from_str(&input).unwrap());
+    let parser = Parser::default();
+    bench(
+        "escaped-vec",
+        &input,
+        |bytes| {
+            let (doc, stats) = parser.parse_slice::<Messages>(bytes).unwrap();
+            (sum(doc), stats)
+        },
+        expected,
+    );
+    bench(
+        "escaped-ordered",
+        &input,
+        |bytes| {
+            let mut total = 0;
+            let stats = parser
+                .rows::<Message>("entry", bytes)
+                .map(|r| r.text.len())
+                .for_each_ordered(|_, len| total += len)
+                .unwrap();
+            (total, stats)
+        },
+        expected,
+    );
+    bench(
+        "escaped-fold",
+        &input,
+        |bytes| {
+            let total = parser
+                .rows::<Message>("entry", bytes)
+                .fold(|| 0usize, |n, _, row| *n += row.text.len())
+                .reduce(|a, b| a + b)
+                .unwrap();
+            (total, ())
+        },
+        expected,
+    );
+    // Same ordered callback and typed output. Force the full grammar on each row.
+    #[derive(Deserialize, TomlRow)]
+    #[parallel(serde)]
+    struct ViaSerde {
+        text: String,
+    }
+    bench(
+        "escaped-serde",
+        &input,
+        |bytes| {
+            let mut total = 0;
+            let stats = parser
+                .rows::<ViaSerde>("entry", bytes)
+                .map(|r| r.text.len())
+                .for_each_ordered(|_, len| total += len)
+                .unwrap();
+            (total, stats)
+        },
+        expected,
+    );
+
+    // Every generated record has the same width, so this adapter can skip
+    // boundary discovery completely. Borrow the decoded strings from arenas.
+    #[derive(toml_spanner::Toml)]
+    struct Entry<'a> {
+        text: &'a str,
+    }
+    #[derive(toml_spanner::Toml)]
+    struct Entries<'a> {
+        entry: Vec<Entry<'a>>,
+    }
+    let block = 256 * 1024 / row.len() * row.len();
+    bench(
+        "escaped-spanner",
+        &input,
+        |bytes| {
+            let total = bytes
+                .par_chunks(block)
+                .map(|piece| {
+                    let arena = toml_spanner::Arena::new();
+                    let text = simdutf8::basic::from_utf8(piece).unwrap();
+                    let mut doc = toml_spanner::parse(text, &arena).unwrap();
+                    doc.to::<Entries>()
+                        .unwrap()
+                        .entry
+                        .iter()
+                        .map(|r| r.text.len())
+                        .sum::<usize>()
+                })
+                .sum();
+            (total, ())
+        },
+        expected,
+    );
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("escaped") {
+        return escaped();
+    }
     let count = 8 * 1024 * 1024;
     let mut s = String::from("samples = [");
     s.push_str(&"1234567,".repeat(count));

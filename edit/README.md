@@ -31,9 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `Editor::open` and `Document::open` default to `STREAM` and read from a regular file on demand. `FULL` loads a contiguous buffer once when the editor opens. A `Document` reopens its file on each batch, so FULL reloads the file each time. Both modes retain the original file handle. The output strategy is independent of the loader. FULL can save only changed ranges, and STREAM can emit a complete output.
 
-`for_each_row_batch(name, limit, visit)` feeds a decoder in source order. The callback receives the starting byte offset and a borrowed slice. FULL and existing contiguous inputs pass the whole document in one call. STREAM keeps at most `limit` bytes of input plus a header probe, carrying the remaining bytes into the next batch.
-
-For multiple batches, supply an optional metadata prefix followed by top-level `[[name]]` rows with the same bare key and conventional brackets. The prefix plus the first row and each subsequent row must fit individually. Large batches use the parallel lookup algorithm to prove a cut. A header inside a multiline string can trigger a lexical rescan. Use FULL for mixed layouts. The callback interface does not validate the whole document or roll back earlier calls after a later error.
+In 0.2, `editor.reader()` exposes the source snapshot as a sequential `std::io::Read` and replaces `for_each_row_batch`. A custom decoder can read from it directly. For typed rows, use the [par-toml row API](../README.md#choose-a-loading-mode) to handle headers, metadata, batching and decoding. For example, `parser.stream::<Item>("item", editor.reader()).filter(|row| row.active).count()?` counts active rows. The editor itself has no dependency on the parser.
 
 ## Commit a batch of edits
 

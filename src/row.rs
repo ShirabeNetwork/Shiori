@@ -3,10 +3,30 @@
 use crate::Datetime;
 use memchr::memchr;
 use serde::Deserialize;
+use std::borrow::Cow;
 
+/// One record of a large array of tables. Derive it next to
+/// `serde::Deserialize`, which handles every spelling that the generated
+/// decoder does not.
+///
+/// Fields can be booleans, integers, floats, `&str`, `String`, `Cow<str>`, local dates,
+/// `Option`, `Vec` and fixed arrays of these. Mark the struct
+/// `#[parallel(serde)]` to use its Serde implementation for every record.
+/// That allows nested tables, `Spanned` values and any Serde attribute.
 pub trait TomlRow<'de>: Deserialize<'de> + Send {
+    /// Whether `read` can succeed.
+    #[doc(hidden)]
+    const DIRECT: bool = true;
+
     #[doc(hidden)]
     fn read(cursor: &mut Cursor<'de>) -> Option<Self>;
+}
+
+/// Names a row type independently of the lifetime it borrows for, so that
+/// `stream::<Item>` can lend an `Item<'_>` from each window in turn.
+/// `#[derive(TomlRow)]` implements it.
+pub trait RowFamily {
+    type Row<'a>: TomlRow<'a>;
 }
 
 #[derive(Clone, Copy)]
@@ -21,6 +41,9 @@ impl<'a> Cursor<'a> {
     pub(crate) fn done(&self) -> bool {
         self.rest.is_empty()
     }
+    pub(crate) fn remaining(&self) -> usize {
+        self.rest.len()
+    }
 
     #[inline]
     pub fn eat(&mut self, s: &str) -> Option<()> {
@@ -29,13 +52,21 @@ impl<'a> Cursor<'a> {
     }
 
     #[inline]
-    fn horizontal(&mut self) {
-        self.rest = self.rest.trim_start_matches([' ', '\t']);
+    fn skip(&mut self, class: impl Fn(u8) -> bool) {
+        let bytes = self.rest.as_bytes();
+        let n = bytes.iter().take_while(|&&b| class(b)).count();
+        self.rest = &self.rest[n..];
     }
 
+    #[inline]
+    fn horizontal(&mut self) {
+        self.skip(|b| matches!(b, b' ' | b'\t'));
+    }
+
+    #[inline]
     pub(crate) fn whitespace(&mut self) {
         loop {
-            self.rest = self.rest.trim_start_matches([' ', '\t', '\n']);
+            self.skip(|b| matches!(b, b' ' | b'\t' | b'\n'));
             if self.eat("\r\n").is_none() {
                 break;
             }
@@ -82,8 +113,18 @@ impl<'a> Cursor<'a> {
         Some(self.done() || self.rest.starts_with('['))
     }
 
-    /// The unordered branch only accepts bare ASCII keys.
-    pub fn key(&mut self) -> Option<&'a str> {
+    /// Quoted keys are single-line strings. Only unescaping needs storage.
+    pub fn key(&mut self) -> Option<Cow<'a, str>> {
+        if let Some(&quote @ (b'"' | b'\'')) = self.rest.as_bytes().first() {
+            if self.rest.as_bytes().starts_with(&[quote; 3]) {
+                return None;
+            }
+            let key = self.value()?;
+            self.horizontal();
+            self.eat("=")?;
+            self.horizontal();
+            return Some(key);
+        }
         let n = self
             .rest
             .as_bytes()
@@ -98,12 +139,46 @@ impl<'a> Cursor<'a> {
         self.horizontal();
         self.eat("=")?;
         self.horizontal();
-        Some(key)
+        Some(Cow::Borrowed(key))
     }
 
     #[inline]
     pub fn value<T: Field<'a>>(&mut self) -> Option<T> {
         T::read(self)
+    }
+
+    /// Up to 18 decimal digits, which always fit in an `i64`. The caller
+    /// checks what follows, so a longer number is never cut short.
+    #[inline]
+    fn digits(&mut self) -> (i64, usize) {
+        let mut value = 0;
+        let mut n = 0;
+        for &b in self.rest.as_bytes().iter().take(18) {
+            if !b.is_ascii_digit() {
+                break;
+            }
+            value = value * 10 + i64::from(b - b'0');
+            n += 1;
+        }
+        self.rest = &self.rest[n..];
+        (value, n)
+    }
+
+    /// Whole digits without a redundant leading zero.
+    #[inline]
+    fn whole(&mut self) -> Option<(i64, usize)> {
+        let zero = self.rest.starts_with('0');
+        let (value, n) = self.digits();
+        (n == 1 || (n > 1 && !zero)).then_some((value, n))
+    }
+
+    #[inline]
+    fn negative(&mut self) -> bool {
+        let negative = self.rest.starts_with('-');
+        if negative || self.rest.starts_with('+') {
+            self.rest = &self.rest[1..];
+        }
+        negative
     }
 
     fn scalar(&mut self) -> &'a str {
@@ -119,9 +194,50 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Comments can be long. Without an early exit inside a chunk, the check
+/// compiles to vector instructions.
 #[inline]
-fn clean(bytes: &[u8]) -> bool {
-    bytes.iter().all(|&b| (b >= 32 && b != 127) || b == b'\t')
+pub(crate) fn clean(bytes: &[u8]) -> bool {
+    let printable = |b: u8| ((b >= 32) & (b != 127)) | (b == b'\t');
+    bytes
+        .chunks(256)
+        .all(|chunk| chunk.iter().fold(true, |ok, &b| ok & printable(b)))
+}
+
+/// Length of a single-line string that needs no unescaping, up to its closing
+/// quote. Tests eight bytes at once. Within a word, a carry can only mark
+/// bytes after a real match, so the first mark is always exact.
+#[inline]
+fn plain_text(s: &[u8], quote: u8) -> Option<usize> {
+    const ONES: u64 = u64::MAX / 255;
+    const HIGH: u64 = ONES << 7;
+    // A literal string has no escapes. Looking for its quote twice is free.
+    let escape = if quote == b'"' { b'\\' } else { quote };
+    let below = |word: u64, limit: u8| word.wrapping_sub(ONES * u64::from(limit)) & !word;
+    let equal = |word: u64, byte: u8| below(word ^ (ONES * u64::from(byte)), 1);
+    let mut at = 0;
+    while let Some(word) = s[at..].first_chunk() {
+        let word = u64::from_le_bytes(*word);
+        let marks = equal(word, quote) | equal(word, escape) | equal(word, 127) | below(word, b' ');
+        let marks = marks & HIGH;
+        if marks == 0 {
+            at += 8;
+            continue;
+        }
+        at += marks.trailing_zeros() as usize / 8;
+        match s[at] {
+            b if b == quote => return Some(at),
+            b'\t' => at += 1,
+            _ => return None,
+        }
+    }
+    loop {
+        match *s.get(at)? {
+            b if b == quote => return Some(at),
+            b if b == escape || b == 127 || (b < b' ' && b != b'\t') => return None,
+            _ => at += 1,
+        }
+    }
 }
 
 pub trait Field<'a>: Sized {
@@ -136,24 +252,39 @@ impl<'a: 's, 's> Field<'a> for &'s str {
             return None;
         }
         let s = &c.rest[1..];
-        let end = memchr(quote, s.as_bytes())?;
-        let text = &s[..end];
-        let forbidden = if quote == b'"' { b'\\' } else { 0 };
-        if !text
-            .as_bytes()
-            .iter()
-            .all(|&b| b != forbidden && (b == b'\t' || (b >= 32 && b != 127)))
-        {
-            return None;
+        let end = plain_text(s.as_bytes(), quote)?;
+        if end == 0 && s.as_bytes().get(1) == Some(&quote) {
+            let (Cow::Borrowed(text), next) = crate::quoted::decode(c.rest)? else {
+                return None;
+            };
+            c.rest = &c.rest[next..];
+            return Some(text);
         }
+        let text = &s[..end];
         c.rest = &s[end + 1..];
         Some(text)
     }
 }
 
-impl<'a> Field<'a> for String {
+impl<'a: 's, 's> Field<'a> for Cow<'s, str> {
+    #[inline]
     fn read(c: &mut Cursor<'a>) -> Option<Self> {
-        Some(c.value::<&str>()?.to_owned())
+        let quote = *c.rest.as_bytes().first()?;
+        if !c.rest.as_bytes().starts_with(&[quote; 3])
+            && let Some(text) = c.value::<&str>()
+        {
+            return Some(Cow::Borrowed(text));
+        }
+        let (text, next) = crate::quoted::decode(c.rest)?;
+        c.rest = &c.rest[next..];
+        Some(text)
+    }
+}
+
+impl<'a> Field<'a> for String {
+    #[inline]
+    fn read(c: &mut Cursor<'a>) -> Option<Self> {
+        Some(c.value::<Cow<'a, str>>()?.into_owned())
     }
 }
 
@@ -179,6 +310,13 @@ macro_rules! integers {
     ($($t:ty),*) => { $(impl<'a> Field<'a> for $t {
         #[inline]
         fn read(c: &mut Cursor<'a>) -> Option<Self> {
+            let start = *c;
+            let negative = c.negative();
+            let (value, n) = c.whole()?;
+            if n < 18 {
+                return Self::try_from(if negative { -value } else { value }).ok();
+            }
+            *c = start;
             let raw = c.scalar();
             let digits = raw.strip_prefix(['-', '+']).unwrap_or(raw);
             if digits.len() > 1 && digits.starts_with('0') { return None; }
@@ -191,6 +329,21 @@ integers!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
 impl<'a> Field<'a> for f64 {
     #[inline]
     fn read(c: &mut Cursor<'a>) -> Option<Self> {
+        let start = *c;
+        let negative = c.negative();
+        let (whole, n) = c.whole()?;
+        let point = c.eat(".");
+        let (part, digits) = c.digits();
+        if point.is_some() && n + digits <= 15 && digits != 0 {
+            // Both operands are exact, so one division rounds correctly.
+            const POWERS: [f64; 16] = [
+                1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14,
+                1e15,
+            ];
+            let value = (whole * 10i64.pow(digits as u32) + part) as f64 / POWERS[digits];
+            return Some(if negative { -value } else { value });
+        }
+        *c = start;
         let raw = c.scalar();
         let (whole, part) = raw
             .strip_prefix(['-', '+'])
@@ -295,5 +448,75 @@ impl<'a, T: Field<'a>, const N: usize> Field<'a> for [T; N] {
         }
         c.eat("]")?;
         Some(values.map(Option::unwrap))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read<'a, T: Field<'a>>(s: &'a str) -> Option<T> {
+        let mut c = Cursor::new(s);
+        let value = c.value();
+        value.filter(|_| c.line_end().is_some() && c.done())
+    }
+
+    #[test]
+    fn plain_strings_match_a_bytewise_check_at_every_position() {
+        for quote in ['"', '\''] {
+            for len in 0..20 {
+                for at in 0..=len {
+                    for c in (0..=255).map(char::from).chain(['雪', '🍅']) {
+                        let text = format!("{}{c}{}", "a".repeat(at), "b\u{80}".repeat(len - at));
+                        let input = format!("{quote}{text}{quote}");
+                        let special = text.contains(quote)
+                            || (quote == '"' && c == '\\')
+                            || (c != '\t' && c.is_ascii_control());
+                        let got = read::<&str>(&input);
+                        assert_eq!(got, (!special).then_some(text.as_str()), "{input:?}");
+                        if !text.contains(quote) {
+                            assert_eq!(read::<&str>(&input[..input.len() - 1]), None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn numbers_match_the_standard_parser_or_defer() {
+        let mut seed = 1u64;
+        for i in 0..200_000u32 {
+            seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
+            let value = seed >> (i % 64);
+            let text = value.to_string();
+            assert_eq!(read::<u64>(&text), Some(value));
+            let signed = value as i64;
+            assert_eq!(read::<i64>(&signed.to_string()), Some(signed));
+            assert_eq!(read::<i16>(&signed.to_string()), i16::try_from(signed).ok());
+            for point in 1..text.len() {
+                let decimal = format!("-{}.{}", &text[..point], &text[point..]);
+                let want: f64 = decimal.parse().unwrap();
+                assert_eq!(
+                    read::<f64>(&decimal).map(f64::to_bits),
+                    Some(want.to_bits())
+                );
+            }
+        }
+        let bits = |s| read::<f64>(s).map(f64::to_bits);
+        assert_eq!(bits("-0.0"), Some((-0.0f64).to_bits()));
+        assert_eq!(bits("+1.50"), Some(1.5f64.to_bits()));
+        for other in ["", "-", "01", "+", "1_0", "0x1", "1e3", "--1", "1.5", "1 2"] {
+            assert_eq!(read::<i64>(other), None, "{other}");
+        }
+        for other in [
+            "1", "01.5", ".5", "1.", "1.5e3", "1.5_0", "inf", "1.5.5", "-.5",
+        ] {
+            assert_eq!(read::<f64>(other), None, "{other}");
+        }
+        assert_eq!(read::<u8>("-1"), None);
+        assert_eq!(read::<u8>("256"), None);
+        assert_eq!(read::<i64>("9223372036854775808"), None);
+        assert_eq!(read::<u64>("18446744073709551615"), Some(u64::MAX));
     }
 }

@@ -1,0 +1,48 @@
+pass=1
+escaped-vec t=1 bytes=10485720 n=3495240 median=17.622ms cpu/wall=1.00 Stats { path: Direct, blocks: 39, general_blocks: 0 }
+escaped-vec t=4 bytes=10485720 n=3495240 median=6.716ms cpu/wall=2.93 Stats { path: Direct, blocks: 39, general_blocks: 0 }
+escaped-vec t=10 bytes=10485720 n=3495240 median=5.004ms cpu/wall=5.24 Stats { path: Direct, blocks: 39, general_blocks: 0 }
+escaped-ordered t=1 bytes=10485720 n=3495240 median=17.052ms cpu/wall=1.00 RowStats { rows: 194180, general_rows: 0, blocks: 1, batches: 1 }
+escaped-ordered t=4 bytes=10485720 n=3495240 median=4.514ms cpu/wall=3.83 RowStats { rows: 194180, general_rows: 0, blocks: 39, batches: 1 }
+escaped-ordered t=10 bytes=10485720 n=3495240 median=3.028ms cpu/wall=8.43 RowStats { rows: 194180, general_rows: 0, blocks: 39, batches: 1 }
+escaped-fold t=1 bytes=10485720 n=3495240 median=16.865ms cpu/wall=1.00 ()
+escaped-fold t=4 bytes=10485720 n=3495240 median=5.257ms cpu/wall=3.43 ()
+escaped-fold t=10 bytes=10485720 n=3495240 median=3.134ms cpu/wall=7.82 ()
+escaped-serde t=1 bytes=10485720 n=3495240 median=115.168ms cpu/wall=1.00 RowStats { rows: 194180, general_rows: 194180, blocks: 1, batches: 1 }
+escaped-serde t=4 bytes=10485720 n=3495240 median=65.185ms cpu/wall=3.90 RowStats { rows: 194180, general_rows: 194180, blocks: 39, batches: 1 }
+escaped-serde t=10 bytes=10485720 n=3495240 median=29.957ms cpu/wall=8.62 RowStats { rows: 194180, general_rows: 194180, blocks: 39, batches: 1 }
+escaped-spanner t=1 bytes=10485720 n=3495240 median=14.656ms cpu/wall=1.00 ()
+escaped-spanner t=4 bytes=10485720 n=3495240 median=3.989ms cpu/wall=3.98 ()
+escaped-spanner t=10 bytes=10485720 n=3495240 median=2.905ms cpu/wall=7.91 ()
+pass=2
+escaped-vec t=1 bytes=10485720 n=3495240 median=17.271ms cpu/wall=1.00 Stats { path: Direct, blocks: 39, general_blocks: 0 }
+escaped-vec t=4 bytes=10485720 n=3495240 median=6.573ms cpu/wall=2.87 Stats { path: Direct, blocks: 39, general_blocks: 0 }
+escaped-vec t=10 bytes=10485720 n=3495240 median=5.311ms cpu/wall=5.15 Stats { path: Direct, blocks: 39, general_blocks: 0 }
+escaped-ordered t=1 bytes=10485720 n=3495240 median=16.928ms cpu/wall=1.00 RowStats { rows: 194180, general_rows: 0, blocks: 1, batches: 1 }
+escaped-ordered t=4 bytes=10485720 n=3495240 median=4.613ms cpu/wall=3.84 RowStats { rows: 194180, general_rows: 0, blocks: 39, batches: 1 }
+escaped-ordered t=10 bytes=10485720 n=3495240 median=3.411ms cpu/wall=7.27 RowStats { rows: 194180, general_rows: 0, blocks: 39, batches: 1 }
+escaped-fold t=1 bytes=10485720 n=3495240 median=17.204ms cpu/wall=1.00 ()
+escaped-fold t=4 bytes=10485720 n=3495240 median=5.638ms cpu/wall=3.80 ()
+escaped-fold t=10 bytes=10485720 n=3495240 median=3.657ms cpu/wall=6.98 ()
+escaped-serde t=1 bytes=10485720 n=3495240 median=112.283ms cpu/wall=1.00 RowStats { rows: 194180, general_rows: 194180, blocks: 1, batches: 1 }
+escaped-serde t=4 bytes=10485720 n=3495240 median=55.176ms cpu/wall=3.90 RowStats { rows: 194180, general_rows: 194180, blocks: 39, batches: 1 }
+escaped-serde t=10 bytes=10485720 n=3495240 median=29.571ms cpu/wall=6.61 RowStats { rows: 194180, general_rows: 194180, blocks: 39, batches: 1 }
+escaped-spanner t=1 bytes=10485720 n=3495240 median=16.078ms cpu/wall=0.99 ()
+escaped-spanner t=4 bytes=10485720 n=3495240 median=4.286ms cpu/wall=3.88 ()
+escaped-spanner t=10 bytes=10485720 n=3495240 median=2.511ms cpu/wall=9.27 ()
+pass=3
+escaped-vec t=1 bytes=10485720 n=3495240 median=17.008ms cpu/wall=1.00 Stats { path: Direct, blocks: 39, general_blocks: 0 }
+escaped-vec t=4 bytes=10485720 n=3495240 median=6.472ms cpu/wall=3.00 Stats { path: Direct, blocks: 39, general_blocks: 0 }
+escaped-vec t=10 bytes=10485720 n=3495240 median=5.090ms cpu/wall=5.08 Stats { path: Direct, blocks: 39, general_blocks: 0 }
+escaped-ordered t=1 bytes=10485720 n=3495240 median=16.875ms cpu/wall=1.00 RowStats { rows: 194180, general_rows: 0, blocks: 1, batches: 1 }
+escaped-ordered t=4 bytes=10485720 n=3495240 median=4.426ms cpu/wall=3.92 RowStats { rows: 194180, general_rows: 0, blocks: 39, batches: 1 }
+escaped-ordered t=10 bytes=10485720 n=3495240 median=4.076ms cpu/wall=7.12 RowStats { rows: 194180, general_rows: 0, blocks: 39, batches: 1 }
+escaped-fold t=1 bytes=10485720 n=3495240 median=17.503ms cpu/wall=1.00 ()
+escaped-fold t=4 bytes=10485720 n=3495240 median=5.638ms cpu/wall=3.88 ()
+escaped-fold t=10 bytes=10485720 n=3495240 median=3.490ms cpu/wall=7.58 ()
+escaped-serde t=1 bytes=10485720 n=3495240 median=115.681ms cpu/wall=1.00 RowStats { rows: 194180, general_rows: 194180, blocks: 1, batches: 1 }
+escaped-serde t=4 bytes=10485720 n=3495240 median=62.751ms cpu/wall=3.89 RowStats { rows: 194180, general_rows: 194180, blocks: 39, batches: 1 }
+escaped-serde t=10 bytes=10485720 n=3495240 median=26.336ms cpu/wall=7.92 RowStats { rows: 194180, general_rows: 194180, blocks: 39, batches: 1 }
+escaped-spanner t=1 bytes=10485720 n=3495240 median=15.450ms cpu/wall=1.00 ()
+escaped-spanner t=4 bytes=10485720 n=3495240 median=4.328ms cpu/wall=3.75 ()
+escaped-spanner t=10 bytes=10485720 n=3495240 median=2.720ms cpu/wall=8.43 ()

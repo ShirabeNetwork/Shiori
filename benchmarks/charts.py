@@ -219,6 +219,50 @@ def render(zh):
     stream = tr("STREAM · Batches", "STREAM · 分批消费")
     vec = tr("Shiori · Vec", "Shiori · 连续 Vec")
     split = "toml-spanner (Rayon)"
+
+    rows = load("m4-rows.txt")
+    terminals = [
+        ("fold + reduce", "fold", TEAL),
+        ("for_each_ordered", "ordered", TEAL),
+        ("par_for_each", "par", TEAL),
+        ("Vec + for", "vec", BLUE),
+        ("Chunks + Rayon", "chunks", BLUE),
+        (split, "spanner", BLUE),
+    ]
+    inputs = [(tr("In memory", "预载内存"), "rows-"), ("STREAM · 8 MiB", "stream-rows-")]
+    chart("m4-rows", tr("Decode, filter and count records", "解码、筛选并统计记录"),
+          f"{mac}  ·  {workers(10)}", [
+              (label, 52, [Row(name, rows(prefix + key, 10), color) for name, key, color in terminals])
+              for label, prefix in inputs],
+          [tr("All methods found 125,765 matches in 627,991 rows. Only STREAM includes file reads.",
+              "共 627,991 条记录，所有实现均命中 125,765 条。仅 STREAM 计入文件读取。"),
+           tr("par_for_each uses a shared atomic counter. fold + reduce combines local sums.",
+              "par_for_each 每次命中都更新共享原子计数器。fold + reduce 先局部累加，再合并。")])
+    chart("m4-scale-rows", tr("Thread scaling · Filter and count", "线程扩展 · 筛选计数"),
+          f"{mac}  ·  {records}",
+          [(label, 64, scale(rows, prefix + "fold", (1, 4, 10))) for label, prefix in inputs],
+          [tr("fold + reduce over typed rows. Only STREAM includes opening and reading the file.",
+              "强类型行通过 fold 和 reduce 进行归约。仅 STREAM 计入打开及读取文件的时间。"), cpu],
+          metric="scaling")
+
+    escapes = load("m4-escapes.txt")
+    ordered = Row("for_each_ordered", escapes("escaped-ordered", 10), TEAL)
+    chart("m4-escapes", tr("Decode an escaped string in every row", "每条记录都含转义字符串"),
+          f"Apple M4  ·  10 MiB  ·  {workers(10)}", [
+              (tr("Sum decoded lengths", "累计解码后的字节数"), 6, [
+                  ordered,
+                  Row("fold + reduce", escapes("escaped-fold", 10), TEAL),
+                  Row("Vec + for", escapes("escaped-vec", 10), BLUE),
+                  Row("toml-spanner *", escapes("escaped-spanner", 10), BLUE)]),
+              (tr("Ordered callback", "相同的保序回调"), 32, [
+                  Row(tr("Direct · bitmap", "直接解码 · 位图"), ordered.result, TEAL),
+                  Row(tr("Full parser per row", "逐条调用通用解析器"), escapes("escaped-serde", 10), BLUE)])],
+          [tr("The scales differ. The direct path decoded all 194,180 strings without a general parse.",
+              "两组横轴刻度不同。直接解码处理了全部 194,180 个字符串，通用解析行数为零。"),
+           tr("* toml-spanner uses fixed record widths and borrows decoded strings from local arenas.",
+              "* toml-spanner 利用已知的固定记录长度分块，并从块内内存池借用解码后的字符串。")],
+          metric="cores")
+
     lookup = [("Shiori", "batch", TEAL), (tr("toml_parser lexer", "toml_parser 词法"), "lex", BLUE),
               ("Rust memmem *", "memmem", OCHRE), ("C++ OpenMP *", "raw", OCHRE)]
 

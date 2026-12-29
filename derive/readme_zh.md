@@ -33,8 +33,9 @@ fn main() -> Result<(), par_toml::Error> {
 }
 ```
 
-- 在具名字段的根结构体上派生 `TomlDecode` 和 Serde 的 `Deserialize`。选择一个主要字段，标记为 `#[parallel(rows)]`、`#[parallel(serde_rows)]`、`#[parallel(array)]` 或 `#[parallel(tables)]`。
-- 使用 `rows` 时，在记录类型上派生 `TomlRow` 和 `Deserialize`。生成的解码器匹配裸键，把值直接写入字段。
+- 通过 `Parser::rows` 或 `Parser::stream` 直接消费记录时，在记录类型上派生 `TomlRow` 和 `Deserialize` 即可，无需根结构体。记录包含嵌套表或需要自定义 Serde 行为时，加上 `#[parallel(serde)]`。
+- 需要完整文档时，在具名字段的根结构体上派生 `TomlDecode` 和 Serde 的 `Deserialize`。选择一个主要字段，标记为 `#[parallel(rows)]`、`#[parallel(serde_rows)]`、`#[parallel(array)]` 或 `#[parallel(tables)]`。
+- 使用 `rows` 时，在记录类型上派生 `TomlRow` 和 `Deserialize`。生成的解码器识别裸键及其带引号的拼写，将转义字符串直接解码到支持的字段。
 - 需要自定义 Serde 行为或嵌套表时，选择 `serde_rows`，在记录类型上只派生 `Deserialize`。解析器会逐块调用 Serde。
 
 借用、回退行为与更多示例见[解析指南](https://github.com/ShirabeNetwork/Shiori/blob/main/readme_zh.md)。

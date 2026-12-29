@@ -155,7 +155,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "par-toml"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cpu-time",
  "memchr",
@@ -163,7 +163,8 @@ dependencies = [
  "rayon",
  "rustix",
  "serde",
- "shiori-edit",
+ "shiori-edit 0.1.0",
+ "shiori-edit 0.2.0",
  "simdutf8",
  "tempfile",
  "toml",
@@ -175,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "par-toml-derive"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -291,6 +292,20 @@ dependencies = [
 [[package]]
 name = "shiori-edit"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35eebca972432402b6eb1019bdbdb092afb9959f6a68c30e043337cdc7c50205"
+dependencies = [
+ "memchr",
+ "rayon",
+ "reflink-copy",
+ "tempfile",
+ "toml_datetime",
+ "toml_parser",
+]
+
+[[package]]
+name = "shiori-edit"
+version = "0.2.0"
 dependencies = [
  "memchr",
  "rayon",

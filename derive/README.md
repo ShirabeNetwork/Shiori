@@ -33,8 +33,9 @@ fn main() -> Result<(), par_toml::Error> {
 }
 ```
 
-- Derive `TomlDecode` and Serde's `Deserialize` on a root struct with named fields. Mark one large field with `#[parallel(rows)]`, `#[parallel(serde_rows)]`, `#[parallel(array)]` or `#[parallel(tables)]`.
-- For `rows`, derive `TomlRow` and `Deserialize` on each row type. The generated decoder matches bare keys and writes values directly into fields.
+- To consume rows directly with `Parser::rows` or `Parser::stream`, derive `TomlRow` and `Deserialize` on the record. No root struct is needed. Add `#[parallel(serde)]` to the record for nested tables or custom Serde behavior.
+- For a complete document, derive `TomlDecode` and Serde's `Deserialize` on a root struct with named fields. Mark one large field with `#[parallel(rows)]`, `#[parallel(serde_rows)]`, `#[parallel(array)]` or `#[parallel(tables)]`.
+- For `rows`, derive `TomlRow` and `Deserialize` on each row type. The generated decoder matches bare keys and their quoted spellings. String escapes are decoded directly into supported fields.
 - For custom Serde behavior or nested rows, use `serde_rows` and derive only `Deserialize` on the row. The parser then invokes Serde for each block.
 
 See the [parser guide](https://docs.rs/par-toml/latest/par_toml/) for borrowing, fallback behavior and examples.

@@ -42,6 +42,55 @@ impl ReadAt for &[u8] {
     }
 }
 
+/// The original input as a sequential [`Read`], independent of staged edits.
+/// Created by [`Editor::reader`].
+///
+/// Each call becomes one positional read of the requested size, so no
+/// buffering is needed around it. The snapshot is checked before the first
+/// byte and again before the end is reported.
+pub struct Reader<'a, S = FileSource> {
+    source: &'a S,
+    offset: u64,
+}
+
+impl<S: ReadAt> Editor<S> {
+    /// Feed the original input to a parser or any other consumer of
+    /// [`Read`]. For borrowed access in FULL mode use [`Editor::as_bytes`].
+    ///
+    /// ```
+    /// use shiori_edit::Editor;
+    /// use std::io::Read;
+    ///
+    /// let mut editor = Editor::from_source(b"[a]\nx = 1\n".as_slice());
+    /// editor.replace(8..9, "2")?;
+    /// let mut text = String::new();
+    /// editor.reader().read_to_string(&mut text)?;
+    /// assert_eq!(text, "[a]\nx = 1\n");
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn reader(&self) -> Reader<'_, S> {
+        Reader {
+            source: &self.input,
+            offset: 0,
+        }
+    }
+}
+
+impl<S: ReadAt> Read for Reader<'_, S> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let rest = self.source.source_len() - self.offset;
+        let n = rest.min(buf.len() as u64) as usize;
+        if self.offset == 0 || rest == 0 {
+            self.source.unchanged()?;
+        }
+        if n != 0 {
+            self.source.read_exact_at(self.offset, &mut buf[..n])?;
+            self.offset += n as u64;
+        }
+        Ok(n)
+    }
+}
+
 /// How file-backed editors supply bytes to the same planner.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LoadMode {

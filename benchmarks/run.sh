@@ -5,9 +5,10 @@ cd "$(dirname "$0")/.."
 bin="${CARGO_TARGET_DIR:-target}/release/examples"
 dense=fixtures/local/records-100m.toml
 padded=fixtures/local/padded-100m.toml
-for file in "$dense" "$padded"; do
-    "$bin/throughput" "$file" verify 10
-done
+"$bin/throughput" "$dense" verify 10
+# Nearly 100 MiB of comments follow the last row. The original 8 MiB
+# batch adapter cannot split that tail. Check the in-memory paths here.
+"$bin/throughput" "$padded" verify-contiguous 10
 # Separate processes give each configuration a fresh allocator and RSS peak.
 measure() {
     if [ "$(uname -s)" = Darwin ]; then

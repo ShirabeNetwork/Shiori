@@ -4,10 +4,50 @@
 
 | Experiment | Latency charts (PNG) |
 | --- | --- |
+| M4 row processing | [Filter and count](charts/en/m4-rows.png) · [Thread scaling](charts/en/m4-scale-rows.png) · [Escaped strings](charts/en/m4-escapes.png) |
 | File loading | [Decode](charts/en/modes-decode.png) · [Lookup, 1 thread](charts/en/modes-lookup-1.png) · [Lookup, 4 threads](charts/en/modes-lookup-4.png) · [Save](charts/en/modes-save.png) |
 | Linux, locked pages | [Decode](charts/en/linux-decode.png) · [Lookup](charts/en/linux-lookup.png) · [Memory output](charts/en/linux-output.png) · [ext4 and tmpfs](charts/en/linux-files.png) |
 | M4 baselines | [Typed Vec](charts/en/m4-decode.png) · [Document tree](charts/en/m4-tree.png) · [Lookup](charts/en/m4-plan.png) · [Save](charts/en/m4-save.png) · [Write concurrency](charts/en/m4-writers.png) |
 | M4 thread scaling | [Decode](charts/en/m4-scale-decode.png) · [Lookup](charts/en/m4-scale-lookup.png) · [Clone and patch](charts/en/m4-scale-clone.png) · [Full rewrite](charts/en/m4-scale-rewrite.png) |
+
+## Decode, filter and count
+
+[Raw samples by process](m4-rows.txt) · [Driver](rows.py) · [Row consumers](../examples/consumption/mod.rs) · [toml-spanner adapter](../examples/spanner/mod.rs)
+
+The task is to count records with `active = true` and `tags[0] == "team"`. A separate whole-file Serde parse found 125,765 matches among 627,991 records. Every timed call must agree. Each implementation decodes the seven fields of the same record type, ignores file metadata and returns one count. The in-memory test starts with resident bytes. STREAM reopens the file and reads through an 8 MiB window on each call. The OS file cache is warm and pages are unlocked.
+
+![Latency and peak memory for six ways to count matching records in memory and from a stream.](charts/en/m4-rows.png)
+
+With ten workers, local reduction took **9.542 ms** from memory and **13.747 ms** from a stream. The latter peaked at 19.28 MiB RSS, compared with 33.77 MiB for the manual loop. The three STREAM process medians ranged from 13.306 to 14.306 ms. Ordered callbacks took 14.618 ms, including file reads. The ten-thread reduction used 9.03 cores on average from memory and 7.65 with streaming. Relative to one worker, that is 5.66× and 4.45× speedup respectively.
+
+The manual `Vec` loop uses the same 0.2 decoder and merges the decoded blocks before counting. Its STREAM run uses the original `shiori-edit` 0.1.0 batch reader. This compares two ways of consuming rows within one build. `Chunks` keeps those blocks and counts in a second Rayon pass. The toml-spanner adapter uses its native derive, splits on the fixture's unambiguous headers and drops each block's arena as soon as the worker returns its subtotal. The `par_for_each` example increments a shared atomic counter on each match. That synchronization cost belongs to this particular callback. For a count, local accumulators avoid contention.
+
+The hand-tuned Chunks and toml-spanner STREAM baselines can split an 8 MiB buffer on literal headers in this fixture. That shortcut cannot handle false headers inside multiline strings. The row API checks candidate boundaries and alternates between two windows so it can read ahead during decoding.
+
+![Latency, speedup and average cores for the reduction on one, four and ten threads.](charts/en/m4-scale-rows.png)
+
+On Apple M4, each configuration uses three fresh processes in rotating order, with one warm-up and nine timed calls per process. Charts show the median of the process medians, plus peak RSS and CPU time divided by wall time from the corresponding process. The block target is 256 KiB. The new stream can subdivide further to keep workers busy. The earlier decoding runs below measure different outputs and omit the filter.
+
+After generating the dense fixture, run the following from the repository root.
+
+```sh
+cargo build --release --locked --example throughput
+python3 benchmarks/rows.py
+```
+
+## Escape-heavy strings
+
+[Raw samples](m4-escapes.txt) · [Synthetic input and consumers](../examples/shapes.rs) · [Mask and decoder](../src/quoted.rs)
+
+![Ten threads decode escaped strings. The ordered bitmap decoder takes 3.41 ms, the same callback using the general parser takes 29.57 ms and fixed-width toml-spanner takes 2.72 ms.](charts/en/m4-escapes.png)
+
+The in-memory input repeats one 54-byte record 194,180 times, totaling 10,485,720 bytes. Each string contains UTF-8 text, escaped whitespace, a quote, a backslash and two-, four- and eight-digit hex escapes. All five methods returned a total of 3,495,240 decoded bytes, matching an untimed whole-document Serde parse. Each of three processes warms up once per method and thread count, then times seven calls. The chart uses the median of those process medians and the CPU/wall ratio of the corresponding sample.
+
+With ten workers the bitmap path spent 3.411 ms decoding into owned strings, mapping to byte lengths and adding in order. With `#[parallel(serde)]` the same callback took 29.571 ms. The two paths sent 0 and 194,180 records respectively to the general parser. The 8.67× ratio measures the cost of forcing the general grammar for every record in this workload. It does not measure a whole-file Serde parse.
+
+The fastest adapter here was toml-spanner at 2.720 ms. It uses the known width to hand Rayon whole records in roughly 256 KiB groups. It borrows decoded strings from local arenas and returns partial sums. Shiori discovers boundaries and uses an owned `String` per row. Its local reduction took 3.490 ms and collecting a full `Vec` took 5.090 ms. This highly repetitive input isolates string handling. It cannot predict performance on arbitrary mixed files.
+
+Run `cargo run --release --locked --example shapes -- escaped` three times to reproduce the experiment. No external file is required. Earlier experiments below used different workloads and the older batch reader.
 
 ## Matched file loading
 

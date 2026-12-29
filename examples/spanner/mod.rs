@@ -53,9 +53,8 @@ pub fn parse(input: &[u8], typed: bool) -> usize {
     }
 }
 
-// This Rayon adapter assumes the generated fixtures have clean boundaries.
-// Keep every arena alive until the borrowed, ordered Vec is consumed.
-pub fn split(input: &[u8], block: usize, reference: Option<&super::VecDoc<'_>>) -> usize {
+// The Rayon adapters assume the generated fixtures have clean boundaries.
+fn cuts(input: &[u8], block: usize) -> Vec<usize> {
     let marker = memchr::memmem::Finder::new(b"\n[[record]]\n");
     assert!(block > 0);
     // The padded fixture has a long comment suffix. Search each gap once
@@ -71,6 +70,38 @@ pub fn split(input: &[u8], block: usize, reference: Option<&super::VecDoc<'_>>) 
         next = (cut / block + 1) * block;
     }
     cuts.push(input.len());
+    cuts
+}
+
+// For a reduction, let workers drop their own arena immediately. There
+// is no need to collect or merge borrowed rows across blocks.
+pub fn count_active_team(input: &[u8], block: usize) -> usize {
+    // Like the Serde projection, skip the file's title and owner.
+    #[derive(Toml)]
+    #[toml(ignore_unknown_fields)]
+    struct Selection<'a> {
+        record: Vec<Record<'a>>,
+    }
+
+    cuts(input, block)
+        .par_windows(2)
+        .map(|pair| {
+            let arena = Arena::new();
+            let text = simdutf8::basic::from_utf8(&input[pair[0]..pair[1]]).unwrap();
+            let mut doc = toml_spanner::parse(text, &arena).unwrap();
+            doc.to::<Selection>()
+                .unwrap()
+                .record
+                .iter()
+                .filter(|r| r.active && r.tags[0] == "team")
+                .count()
+        })
+        .sum()
+}
+
+// Keep every arena alive until the borrowed, ordered Vec is consumed.
+pub fn split(input: &[u8], block: usize, reference: Option<&super::VecDoc<'_>>) -> usize {
+    let cuts = cuts(input, block);
     let mut arenas: Vec<_> = (1..cuts.len()).map(|_| Arena::new()).collect();
     let mut parts: Vec<_> = arenas
         .par_iter_mut()

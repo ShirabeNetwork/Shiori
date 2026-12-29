@@ -1,4 +1,5 @@
 //! File modes open the input on every round. Other modes time in-memory decoding.
+mod consumption;
 #[path = "support/peak.rs"]
 mod peak;
 mod spanner;
@@ -7,7 +8,8 @@ use cpu_time::ProcessTime;
 use par_toml::{Chunks, Datetime, Parser, Stats, TomlDecode, TomlRow};
 use rayon::ThreadPoolBuilder;
 use serde::Deserialize;
-use shiori_edit::{Editor, FULL, STREAM};
+// The pre-0.2 file benchmark exercises its original raw batch adapter.
+use shiori_edit_v1::{Editor, FULL, STREAM};
 use std::{env, fs, hint::black_box, time::Instant};
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -120,7 +122,7 @@ fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     let path = args
         .first()
-        .expect("FILE [chunks|vec|serde|whole|table|spanner|spanner-split|spanner-dom|full-vec|full-spanner|stream-vec|verify|verify-windowed] [threads] [iterations] [block KiB]");
+        .expect("FILE [chunks|vec|serde|whole|table|spanner|spanner-split|spanner-dom|full-vec|full-spanner|stream-vec|[stream-]rows-METHOD|verify|verify-windowed|verify-contiguous] [threads] [iterations] [block KiB]");
     let mode = args.get(1).map(String::as_str).unwrap_or("chunks");
     let num = |i, default: usize| {
         args.get(i)
@@ -130,7 +132,8 @@ fn main() {
     let threads = num(2, 0);
     let rounds = num(3, 7).max(1);
     let kib = num(4, 256);
-    let file_mode = matches!(mode, "stream-vec" | "full-vec" | "full-spanner");
+    let file_mode = matches!(mode, "stream-vec" | "full-vec" | "full-spanner")
+        || mode.starts_with("stream-rows-");
     let bytes = if file_mode {
         Vec::new()
     } else {
@@ -145,14 +148,28 @@ fn main() {
         .num_threads(threads)
         .build()
         .unwrap();
-    if matches!(mode, "verify" | "verify-windowed") {
-        let (reference, oracle): (VecDoc, _) = if mode == "verify" {
+    if mode == "rows-reference" {
+        let rows = toml::from_slice::<Rows>(&bytes).unwrap().record;
+        let matches = rows
+            .iter()
+            .filter(|r| r.active && r.tags[0] == "team")
+            .count();
+        println!("serde rows={} n={matches} bytes={size}", rows.len());
+        return;
+    }
+    if matches!(mode, "verify" | "verify-windowed" | "verify-contiguous") {
+        let (reference, oracle): (VecDoc, _) = if mode != "verify-windowed" {
             (toml::from_slice(&bytes).unwrap(), "full")
         } else {
             (windowed_reference(&bytes), "windowed")
         };
         pool.install(|| spanner::verify(&bytes, &reference, kib * 1024));
+        let stream = mode != "verify-contiguous";
+        pool.install(|| consumption::verify(path, &bytes, parser, &reference, stream));
         for file in ["full-vec", "stream-vec"] {
+            if !stream && file == "stream-vec" {
+                continue;
+            }
             pool.install(|| file_decode(path, file, parser, kib * 1024, Some(&reference)));
         }
         let (actual, stats) = pool
@@ -174,8 +191,9 @@ fn main() {
         assert_eq!(serde.title, reference.title);
         assert_eq!(serde.owner, reference.owner);
         assert!(serde.record.iter().eq(&reference.record));
+        let inputs = if stream { "FULL, STREAM" } else { "FULL" };
         println!(
-            "{} records match the {oracle} typed parse (chunks, vec, serde, FULL, STREAM, toml-spanner whole and split), {:?}",
+            "{} records match the {oracle} typed parse (chunks, vec, serde, ordered, parallel, {inputs}, toml-spanner whole and split), {:?}",
             reference.record.len(),
             stats
         );
@@ -188,6 +206,15 @@ fn main() {
                 black_box((&doc.title, &doc.owner));
                 (black_box(doc).record.len(), Some(stats))
             }};
+        }
+        if let Some(method) = mode.strip_prefix("rows-") {
+            return (
+                consumption::memory(black_box(&bytes), method, parser, kib * 1024),
+                None,
+            );
+        }
+        if let Some(method) = mode.strip_prefix("stream-rows-") {
+            return (consumption::stream(path, method, parser, kib * 1024), None);
         }
         match mode {
             _ if file_mode => (file_decode(path, mode, parser, kib * 1024, None), None),

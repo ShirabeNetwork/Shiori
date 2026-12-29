@@ -20,7 +20,10 @@ pub fn derive_decode(input: TokenStream) -> TokenStream {
 }
 
 /// Generate a direct decoder for a named-field row in a TOML array of tables.
-#[proc_macro_derive(TomlRow)]
+///
+/// `#[parallel(serde)]` on the struct uses its Serde implementation for every
+/// row instead. Fields can then have any type, such as a nested table.
+#[proc_macro_derive(TomlRow, attributes(parallel))]
 pub fn derive_row(input: TokenStream) -> TokenStream {
     expand(parse_macro_input!(input as DeriveInput), true)
         .unwrap_or_else(Error::into_compile_error)
@@ -54,7 +57,10 @@ fn expand(input: DeriveInput, row: bool) -> Result<Tokens> {
     let Fields::Named(ref fields) = data.fields else {
         return Err(Error::new_spanned(name, "expected named fields"));
     };
-    serde_attrs(&input.attrs, String::new(), true)?;
+    let serde_only = row && serde_only(&input.attrs)?;
+    if !serde_only {
+        serde_attrs(&input.attrs, String::new(), true)?;
+    }
     let mut generics = input.generics.clone();
     let mut de: syn::LifetimeParam = parse_quote!('__par_toml);
     for lt in input.generics.lifetimes() {
@@ -65,6 +71,18 @@ fn expand(input: DeriveInput, row: bool) -> Result<Tokens> {
     let (_, ty, _) = input.generics.split_for_impl();
     let rt = quote!(::par_toml);
     if row {
+        let family = family(&input);
+        if serde_only {
+            return Ok(quote! {
+                #family
+                impl #impl_generics #rt::TomlRow<'__par_toml> for #name #ty #constraints {
+                    const DIRECT: bool = false;
+                    fn read(_: &mut #rt::__private::Cursor<'__par_toml>) -> Option<Self> {
+                        None
+                    }
+                }
+            });
+        }
         let mut ordered = Vec::new();
         let mut slots = Vec::new();
         let mut cases = Vec::new();
@@ -100,6 +118,7 @@ fn expand(input: DeriveInput, row: bool) -> Result<Tokens> {
             }
         }
         return Ok(quote! {
+            #family
             impl #impl_generics #rt::TomlRow<'__par_toml> for #name #ty #constraints {
                 #[inline]
                 fn read(cursor: &mut #rt::__private::Cursor<'__par_toml>) -> Option<Self> {
@@ -113,7 +132,7 @@ fn expand(input: DeriveInput, row: bool) -> Result<Tokens> {
                     #(#slots)*
                     while !cursor.end_of_row()? {
                         let c = &mut *cursor;
-                        match c.key()? { #(#cases,)* _ => return None }
+                        match c.key()?.as_ref() { #(#cases,)* _ => return None }
                         c.line_end()?;
                     }
                     Some(Self { #(#assign),* })
@@ -163,6 +182,41 @@ fn expand(input: DeriveInput, row: bool) -> Result<Tokens> {
             fn accelerated(input: #rt::Input<'__par_toml>, parser: #rt::Parser) -> Option<(Self, #rt::Stats)> {
                 #body
             }
+        }
+    })
+}
+
+fn serde_only(attrs: &[Attribute]) -> Result<bool> {
+    let mut found = false;
+    for attr in attrs.iter().filter(|a| a.path().is_ident("parallel")) {
+        let kind = attr.parse_args::<Ident>()?;
+        if kind != "serde" {
+            return Err(Error::new_spanned(kind, "expected serde on a row struct"));
+        }
+        found = true;
+    }
+    Ok(found)
+}
+
+// The same struct for every borrow. A row with type parameters has no single
+// family, but still works with parallel(rows).
+fn family(input: &DeriveInput) -> Option<Tokens> {
+    if input.generics.type_params().next().is_some() {
+        return None;
+    }
+    let name = &input.ident;
+    let args = input.generics.params.iter().map(|param| match param {
+        syn::GenericParam::Const(c) => {
+            let id = &c.ident;
+            quote!(#id)
+        }
+        _ => quote!('__par_toml),
+    });
+    let args = (!input.generics.params.is_empty()).then(|| quote!(<#(#args),*>));
+    let (impl_generics, ty, constraints) = input.generics.split_for_impl();
+    Some(quote! {
+        impl #impl_generics ::par_toml::RowFamily for #name #ty #constraints {
+            type Row<'__par_toml> = #name #args;
         }
     })
 }
