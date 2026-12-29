@@ -1,6 +1,6 @@
 //! Lexical navigation of a large TOML text. This is intentionally separate
 //! from schema validation and never materializes a value or a symbol table.
-use crate::{Change, Editor, Replacement};
+use crate::{Change, Editor, ReadAt, Replacement};
 use memchr::memchr;
 use std::{
     io::{self, Write},
@@ -43,7 +43,7 @@ pub fn quote(text: &str) -> String {
     out
 }
 
-impl Editor {
+impl<S: ReadAt> Editor<S> {
     /// Walk assignments without reading an entire line, array or string.
     /// Return Break to stop at a selected assignment.
     pub fn scan(&self, mut visit: impl FnMut(Assignment<'_>) -> ControlFlow<()>) -> io::Result<()> {
@@ -183,14 +183,14 @@ pub(crate) const WINDOW: usize = 128 * 1024;
 pub(crate) const MAX_NAME: u64 = 64 * 1024;
 // A second independent forward cursor retains the bytes between edits.
 // Adjacent tiny changes share a read. Large discarded values are skipped.
-struct CopyWindow<'a> {
-    source: &'a Editor,
+struct CopyWindow<'a, S> {
+    source: &'a Editor<S>,
     start: u64,
     buf: Vec<u8>,
 }
 
-impl<'a> CopyWindow<'a> {
-    fn new(source: &'a Editor) -> Self {
+impl<'a, S: ReadAt> CopyWindow<'a, S> {
+    fn new(source: &'a Editor<S>) -> Self {
         Self {
             source,
             start: 0,
@@ -215,8 +215,8 @@ impl<'a> CopyWindow<'a> {
     }
 }
 
-struct Scanner<'a> {
-    source: &'a Editor,
+struct Scanner<'a, S> {
+    source: &'a Editor<S>,
     start: u64,
     end: u64,
     buf: Vec<u8>,
@@ -224,11 +224,11 @@ struct Scanner<'a> {
     line: u64,
     stack: Vec<u8>,
 }
-impl<'a> Scanner<'a> {
-    fn new(source: &'a Editor) -> Self {
+impl<'a, S: ReadAt> Scanner<'a, S> {
+    fn new(source: &'a Editor<S>) -> Self {
         Self::range(source, 0..source.source_len())
     }
-    fn range(source: &'a Editor, range: Range<u64>) -> Self {
+    fn range(source: &'a Editor<S>, range: Range<u64>) -> Self {
         Self {
             source,
             start: range.start,

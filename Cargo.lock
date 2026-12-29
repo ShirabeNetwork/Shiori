@@ -161,6 +161,7 @@ dependencies = [
  "memchr",
  "par-toml-derive",
  "rayon",
+ "rustix",
  "serde",
  "shiori-edit",
  "simdutf8",

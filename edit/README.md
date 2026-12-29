@@ -1,6 +1,6 @@
 # shiori-edit
 
-用字节范围读取、切片和修改大文件。输入是可定位的普通文件。编辑器保留原文件句柄、修改清单以及固定大小的读写缓冲区。它不映射整个文件，也不依赖 Serde 或文档对象树。可单独使用这个 crate。
+用字节范围读取、切片和修改大文件。输入可以是普通文件、借用的字节切片或自定义的可定位数据源。文件路径只保留原文件句柄、修改清单以及固定大小的读写缓冲区。编辑无需映射整个文件，也无需 Serde 或文档对象树。可单独使用这个 crate。
 
 ## 一批逻辑路径，一次提交
 
@@ -127,6 +127,30 @@ tail.save(&out, SaveOptions::default())?;
 assert_eq!(std::fs::read(out)?, b"y = 10\n");
 # Ok::<(), std::io::Error>(())
 ```
+
+## 独立的输入和输出
+
+文件和内存共用定位、切片和规划算法，保留 `std` 与 Rayon。已有完整输入时，可以直接借用字节切片。简单记录的并行扫描会直接访问借用的窗口。下面把结果写入调用方的独立缓冲区，工作线程直接填充互不重叠的目标区间。
+
+```rust
+use shiori_edit::{Date, Editor};
+
+let src = b"[a.b]\nc = 2000-01-01 # date\n";
+let mut ed = Editor::from_source(src.as_slice());
+ed.batch(|b| {
+    b.section("a").section("b").key("c").value::<Date>("1970-1-1");
+})?;
+let plan = ed.plan()?;
+let mut out = vec![0; usize::try_from(plan.len())?];
+plan.write_into(&mut out, 512 * 1024)?;
+assert_eq!(out, b"[a.b]\nc = 1970-01-01 # date\n");
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+- 自定义输入实现 `ReadAt`，提供固定的 `source_len` 和并发安全的 `read_exact_at`。可通过 `as_bytes` 提供相同内容的连续视图，通过 `unchanged` 检查快照是否仍有效。调用方负责在编辑期间保持内容稳定。
+- `write_into` 要求输出切片恰好为 `plan.len()` 字节。普通流用 `write_to`。支持按偏移并行写入的目标实现 `WriteAt`，预先设置长度后用 `write_parallel(&target, block_bytes)`。标准库的 `File` 已实现该接口，打开时禁用追加模式。
+- 只有目标已经是原始输入的**独立副本**，且已调整到输出长度时，才能用 `write_delta`。它跳过原位置不变的复制区间。已有副本由调用方提供，因此 `SaveStats::cloned` 为 `false`。用空目标或原始输入本身会破坏结果。
+- 上述输出接口发生错误时，可能已经写入部分区间。调用方管理暂存与发布。需要自动克隆、暂存和原子重命名时，继续使用 `Editor::open` 生成的计划和 `save`，或 `Document::batch_write`。
 
 ## 稀疏修改与密集改写
 

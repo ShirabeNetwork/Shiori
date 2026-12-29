@@ -4,15 +4,15 @@ mod batch;
 mod index;
 mod output;
 mod scan;
+mod source;
 
 pub use batch::{Batch, BatchValue, Date, Datetime, Document, Key, Section};
 pub use index::{Location, ValueIndex};
-pub use output::{SaveOptions, SaveStats};
+pub use output::{SaveOptions, SaveStats, WriteAt};
 pub use scan::{Assignment, quote};
-use std::fs::{File, Metadata};
+pub use source::{FileSource, ReadAt};
 use std::io::{self, ErrorKind, Write};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
 
 fn invalid(msg: &str) -> io::Error {
     io::Error::new(ErrorKind::InvalidInput, msg.to_owned())
@@ -21,26 +21,6 @@ fn invalid(msg: &str) -> io::Error {
 fn check(range: &Range<u64>, len: u64) -> io::Result<()> {
     if range.start > range.end || range.end > len {
         return Err(invalid("invalid byte range"));
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn read_at(f: &File, offset: u64, buf: &mut [u8]) -> io::Result<()> {
-    use std::os::unix::fs::FileExt;
-    f.read_exact_at(buf, offset)
-}
-
-#[cfg(windows)]
-fn read_at(f: &File, mut offset: u64, mut buf: &mut [u8]) -> io::Result<()> {
-    use std::os::windows::fs::FileExt;
-    while !buf.is_empty() {
-        let n = f.seek_read(buf, offset)?;
-        if n == 0 {
-            return Err(ErrorKind::UnexpectedEof.into());
-        }
-        offset += n as u64;
-        buf = &mut buf[n..];
     }
     Ok(())
 }
@@ -55,59 +35,41 @@ struct Change {
     replacement: Replacement,
 }
 
-/// Byte ranges refer to the unedited file, never to earlier edits.
-/// Caller must exclude concurrent source modifications.
-pub struct Editor {
-    file: File,
-    path: PathBuf,
-    before: Metadata,
+/// Byte ranges refer to the unedited snapshot, never to earlier edits.
+pub struct Editor<S = FileSource> {
+    input: S,
     changes: Vec<Change>,
 }
 
-impl Editor {
-    pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        let path = std::path::absolute(path)?;
-        let file = File::open(&path)?;
-        let before = file.metadata()?;
-        if !before.is_file() {
-            return Err(invalid("expected a regular file"));
-        }
-        Ok(Self {
-            file,
-            path,
-            before,
+impl<S: ReadAt> Editor<S> {
+    /// Use a borrowed byte slice or a caller-provided snapshot.
+    pub fn from_source(input: S) -> Self {
+        Self {
+            input,
             changes: Vec::new(),
-        })
+        }
+    }
+
+    /// The original input, independent of staged edits.
+    pub fn source(&self) -> &S {
+        &self.input
     }
 
     pub fn source_len(&self) -> u64 {
-        self.before.len()
+        self.input.source_len()
     }
 
     fn unchanged(&self) -> io::Result<()> {
-        let now = self.path.metadata()?;
-        #[cfg(unix)]
-        let same_file = {
-            use std::os::unix::fs::MetadataExt;
-            (now.dev(), now.ino()) == (self.before.dev(), self.before.ino())
-        };
-        #[cfg(windows)]
-        let same_file = now.created()? == self.before.created()?;
-        if !same_file
-            || now.len() != self.before.len()
-            || now.modified()? != self.before.modified()?
-        {
-            return Err(io::Error::other("input changed after opening"));
-        }
-        Ok(())
+        self.input.unchanged()
     }
 
-    /// Read an original file slice into caller-owned storage.
+    /// Read an original input slice into caller-owned storage.
     pub fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
-        if offset > self.source_len() || buf.len() as u64 > self.source_len() - offset {
+        let len = self.source_len();
+        if offset > len || buf.len() as u64 > len - offset {
             return Err(invalid("read exceeds input"));
         }
-        read_at(&self.file, offset, buf)
+        self.input.read_exact_at(offset, buf)
     }
 
     /// Raw text edit. The caller chooses UTF-8 and TOML token boundaries.
@@ -128,7 +90,7 @@ impl Editor {
         self.replace(range, "")
     }
 
-    /// Insert or replace with a lazy slice of the original file. The two
+    /// Insert or replace with a lazy slice of the original input. The two
     /// ranges may overlap, since writes never mutate the original handle.
     pub fn splice(&mut self, range: Range<u64>, source: Range<u64>) -> io::Result<()> {
         check(&range, self.source_len())?;
@@ -146,7 +108,7 @@ impl Editor {
 
     /// Sort once. Insertions at a boundary precede a replacement starting
     /// there. Multiple insertions at the same offset keep submission order.
-    pub fn plan(&self) -> io::Result<Plan<'_>> {
+    pub fn plan(&self) -> io::Result<Plan<'_, S>> {
         self.unchanged()?;
         let mut changes: Vec<_> = self.changes.iter().collect();
         changes.sort_by_key(|ch| (ch.original.start, ch.original.end));
@@ -173,7 +135,7 @@ impl Editor {
     }
 }
 
-/// Ordered delta instructions. A Copy references the original file, and
+/// Ordered delta instructions. A Copy references the original input, and
 /// a Text borrows replacement bytes. No unmodified bytes are materialized.
 #[derive(Clone, Debug)]
 pub enum Segment<'a> {
@@ -186,13 +148,13 @@ struct Piece<'a> {
     segment: Segment<'a>,
 }
 
-pub struct Plan<'a> {
-    source: &'a Editor,
+pub struct Plan<'a, S = FileSource> {
+    source: &'a Editor<S>,
     pieces: Vec<Piece<'a>>,
     len: u64,
 }
 
-impl<'a> Plan<'a> {
+impl<'a, S: ReadAt> Plan<'a, S> {
     fn push(&mut self, segment: Segment<'a>) -> io::Result<()> {
         let length = match &segment {
             Segment::Copy(r) => r.end - r.start,
@@ -227,7 +189,7 @@ impl<'a> Plan<'a> {
     /// Build a lazy subplan in edited byte coordinates. Its first byte
     /// becomes offset zero. Only intersecting pieces are visited, and the
     /// result supports the same parallel save operation as a complete plan.
-    pub fn slice(&self, range: Range<u64>) -> io::Result<Plan<'a>> {
+    pub fn slice(&self, range: Range<u64>) -> io::Result<Plan<'a, S>> {
         check(&range, self.len)?;
         let mut sub = Plan {
             source: self.source,
@@ -287,6 +249,6 @@ impl<'a> Plan<'a> {
             out.write_all(&buf[..n])?;
             pos += n as u64;
         }
-        Ok(())
+        self.source.unchanged()
     }
 }

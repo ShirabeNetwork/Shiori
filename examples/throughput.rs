@@ -1,5 +1,6 @@
 //! Run on SampleTestFiles' named TOML fixtures. File I/O is outside the timer.
 mod spanner;
+mod support;
 use cpu_time::ProcessTime;
 use par_toml::{Chunks, Datetime, Parser, Stats, TomlDecode, TomlRow};
 use rayon::ThreadPoolBuilder;
@@ -42,11 +43,41 @@ document!(BatchDoc, Chunks, rows);
 document!(VecDoc, Vec, rows);
 document!(SerdeDoc, Chunks, serde_rows);
 
+// A smaller untimed oracle for machines unable to hold the full toml
+// parse. Only valid on the generated fixture with unambiguous LF headers.
+// The candidates still receive the complete, unchanged input.
+fn windowed_reference(bytes: &[u8]) -> VecDoc<'_> {
+    #[derive(Deserialize)]
+    struct Rows<'a> {
+        #[serde(borrow)]
+        record: Vec<Record<'a>>,
+    }
+
+    const WINDOW: usize = 4 * 1024 * 1024;
+    let marker = memchr::memmem::Finder::new(b"\n[[record]]\n");
+    let next = |start: usize| {
+        let from = start.saturating_add(WINDOW);
+        bytes
+            .get(from..)
+            .and_then(|b| marker.find(b))
+            .map_or(bytes.len(), |at| from + at + 1)
+    };
+    let mut start = next(0);
+    let mut doc: VecDoc = toml::from_slice(&bytes[..start]).unwrap();
+    while start < bytes.len() {
+        let end = next(start);
+        let rows: Rows = toml::from_slice(&bytes[start..end]).unwrap();
+        doc.record.extend(rows.record);
+        start = end;
+    }
+    doc
+}
+
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     let path = args
         .first()
-        .expect("FILE [chunks|vec|serde|whole|table|spanner|spanner-split|spanner-dom|verify] [threads] [iterations] [block KiB]");
+        .expect("FILE [chunks|vec|serde|whole|table|spanner|spanner-split|spanner-dom|verify|verify-windowed] [threads] [iterations] [block KiB]");
     let mode = args.get(1).map(String::as_str).unwrap_or("chunks");
     let num = |i, default: usize| {
         args.get(i)
@@ -57,13 +88,18 @@ fn main() {
     let rounds = num(3, 7).max(1);
     let kib = num(4, 256);
     let bytes = fs::read(path).unwrap();
+    support::lock_buffers(bytes.len());
     let parser = Parser::default().block_bytes(kib * 1024);
     let pool = ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()
         .unwrap();
-    if mode == "verify" {
-        let reference: VecDoc = toml::from_slice(&bytes).unwrap();
+    if matches!(mode, "verify" | "verify-windowed") {
+        let (reference, oracle): (VecDoc, _) = if mode == "verify" {
+            (toml::from_slice(&bytes).unwrap(), "full")
+        } else {
+            (windowed_reference(&bytes), "windowed")
+        };
         pool.install(|| spanner::verify(&bytes, &reference, kib * 1024));
         let (actual, stats) = pool
             .install(|| parser.parse_slice::<BatchDoc>(&bytes))
@@ -85,7 +121,7 @@ fn main() {
         assert_eq!(serde.owner, reference.owner);
         assert!(serde.record.iter().eq(&reference.record));
         println!(
-            "{} records match the full typed parse (chunks, vec, serde, toml-spanner whole and split), {:?}",
+            "{} records match the {oracle} typed parse (chunks, vec, serde, toml-spanner whole and split), {:?}",
             reference.record.len(),
             stats
         );

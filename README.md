@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | 批量写入逻辑路径 | `Document::batch_write` 或 `Batch::set` | 只为本批目标建立路径索引，同一表数组的稀疏修改可并行定位 |
 | 只改几处文本或导出一段 | [`shiori-edit`](https://github.com/ShirabeNetwork/Shiori/blob/main/edit/README.md) 的 `Editor` 与 `Plan` | 文件按需读取，保存补丁和有限的工作缓冲区 |
+| 借用内存或自定义存储 | `Editor::from_source`、`Plan::write_into`、`write_parallel`、`write_delta` | `ReadAt` 接入快照，输出到切片或并发的 `WriteAt` 目标 |
 | 反复查找记录或按行修改 | `Editor::index`、`index_lines` | 只为选中的键或行保留字节范围 |
 | 几乎每条都要改 | `Editor::rewrite_to` | 顺序流式输出，只缓存当前替换和固定大小的窗口 |
 | 读取强类型数据 | `par-toml` 和 `par-toml-derive` | 从内存中的 `&[u8]` 或 `&str` 并行解码到 Rust 结构 |
@@ -105,6 +106,16 @@ assert_eq!(stats.general_blocks, 0);
 - `Stats.path` 标记 `Direct`、`BlockParser`、`Tables` 或 `Reference`。`blocks` 和 `general_blocks` 表示最终采用的分块数与其中走通用语法的块数。整份回退保留原始错误位置。
 
 ## 实测摘要
+
+### netcup · 4 vCPU · 锁页
+
+同一份 100 MiB 密集样本，计时前把输入读入内存并锁页。1 到 4 线程，分块解码从 147.30 降到 49.69 ms，按路径定位从 83.68 降到 25.41 ms。4 线程输出连续 Vec 时，Shiori 用时 66.97 ms，分块 toml-spanner 用时 297.32 ms。
+
+已知修改范围时，生成完整内存输出从 7.72 降到 4.02 ms。锁住源文件缓存页后，ext4 整份保存从 136.21 变为 136.78 ms，增加写入线程没有缩短耗时。该环境未能克隆文件，62 处等长改动合计 852 字节，每次仍需输出完整的 100 MiB。
+
+[锁页基准和复现命令](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux.md) · [延迟图](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux.html) · [原始测量](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/netcup.txt)
+
+### Apple M4 · 10 核 · 外接 APFS
 
 在 Apple M4 上读取 [SampleTestFiles 的 100 MiB 样本](https://www.sampletestfiles.com/sample-files/toml/100mb/) 的密集版本。627,991 条表数组记录的字段顺序稳定，适合按已知结构直接解码。
 

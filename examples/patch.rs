@@ -112,7 +112,7 @@ fn shiori(
 ) -> SaveStats {
     let mut ed = Editor::open(input).unwrap();
     match mode {
-        "batch" | "batch-plan" => {
+        "batch" | "batch-plan" | "batch-sync" => {
             let count = ed
                 .batch(|b| {
                     for patch in patches {
@@ -177,8 +177,11 @@ fn shiori(
     }
     let opts = SaveOptions {
         block_bytes,
-        clone_unchanged: matches!(mode, "auto" | "scan-auto" | "batch" | "names" | "lines"),
-        sync_file: false,
+        clone_unchanged: matches!(
+            mode,
+            "auto" | "scan-auto" | "batch" | "batch-sync" | "names" | "lines"
+        ),
+        sync_file: mode == "batch-sync",
     };
     plan.save(dest, opts).unwrap()
 }
@@ -298,10 +301,12 @@ fn main() {
     let (elapsed, cpu) = samples[rounds / 2];
     let sec = elapsed.as_secs_f64();
     println!(
-        "{mode} t={threads} n={} bytes={} rounds={rounds} median={:.3}ms cpu/wall={:.2} written={} cloned={} tasks={} block={kib}KiB",
+        "{mode} t={threads} n={} bytes={} rounds={rounds} median={:.3}ms min={:.3}ms max={:.3}ms cpu/wall={:.2} written={} cloned={} tasks={} block={kib}KiB",
         n,
         stats.output_bytes,
         sec * 1e3,
+        samples[0].0.as_secs_f64() * 1e3,
+        samples[rounds - 1].0.as_secs_f64() * 1e3,
         cpu.as_secs_f64() / sec,
         stats.written_bytes,
         stats.cloned,

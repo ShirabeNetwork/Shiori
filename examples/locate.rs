@@ -1,11 +1,13 @@
 //! Matched sparse-edit benchmark. The only query inputs are row and string.
-//! All Rust implementations share Editor's file handle, planner and saver.
+//! File-backed implementations share Editor's reader, planner and saver.
 //! The block adapters below deliberately assume the generated fixture layout.
 #![forbid(unsafe_code)]
+mod support;
 use cpu_time::ProcessTime;
 use memchr::memmem;
 use rayon::prelude::*;
-use shiori_edit::{Editor, SaveOptions, Segment, quote};
+use shiori_edit::{Editor, Plan, ReadAt, SaveOptions, Segment, quote};
+use std::borrow::Cow;
 use std::fs;
 use std::io::Write;
 use std::ops::Range;
@@ -17,13 +19,16 @@ struct Request {
     value: String,
 }
 
-fn read(ed: &Editor, range: Range<usize>) -> Vec<u8> {
+fn read(ed: &Editor<impl ReadAt>, range: Range<usize>) -> Cow<'_, [u8]> {
+    if let Some(bytes) = ed.source().as_bytes() {
+        return Cow::Borrowed(&bytes[range]);
+    }
     let mut buf = vec![0; range.len()];
     ed.read_at(range.start as u64, &mut buf).unwrap();
-    buf
+    Cow::Owned(buf)
 }
 
-fn whole(ed: &Editor, requests: &[Request], mode: &str) -> Vec<Range<usize>> {
+fn whole(ed: &Editor<impl ReadAt>, requests: &[Request], mode: &str) -> Vec<Range<usize>> {
     let buf = read(ed, 0..ed.source_len() as usize);
     let text = simdutf8::basic::from_utf8(&buf).unwrap();
     if mode == "spanner" {
@@ -49,7 +54,7 @@ const BLOCK: usize = 512 * 1024;
 
 // This fixture has short records, LF endings and no header-like string data.
 // A real array-of-tables resolver must prove the cuts or fall back.
-fn cut(ed: &Editor, offset: usize) -> usize {
+fn cut(ed: &Editor<impl ReadAt>, offset: usize) -> usize {
     let len = ed.source_len() as usize;
     if offset == 0 || offset >= len {
         return offset.min(len);
@@ -58,7 +63,7 @@ fn cut(ed: &Editor, offset: usize) -> usize {
     offset + memmem::find(&probe, HEADER).expect("fixture header near boundary")
 }
 
-fn indexed_rows(ed: &Editor, requests: &[Request], mode: &str) -> Vec<Range<usize>> {
+fn indexed_rows(ed: &Editor<impl ReadAt>, requests: &[Request], mode: &str) -> Vec<Range<usize>> {
     let len = ed.source_len() as usize;
     let finder = memmem::Finder::new(HEADER);
     let parts: Vec<_> = (0..len.div_ceil(BLOCK))
@@ -113,23 +118,35 @@ fn indexed_rows(ed: &Editor, requests: &[Request], mode: &str) -> Vec<Range<usiz
         .collect()
 }
 
+fn batch(ed: &mut Editor<impl ReadAt>, requests: &[Request]) {
+    ed.batch(|b| {
+        for q in requests {
+            b.section("record")
+                .at(q.row)
+                .key("name")
+                .value::<String>(&q.value);
+        }
+    })
+    .unwrap();
+}
+
 // All requests are length-preserving, so output and original offsets coincide.
-fn run(input: &Path, requests: &[Request], mode: &str, dest: Option<&Path>) -> Vec<Range<u64>> {
-    let mut ed = Editor::open(input).unwrap();
+fn positions(plan: &Plan<'_, impl ReadAt>, requests: &[Request]) -> Vec<Range<u64>> {
+    let spans: Vec<_> = plan
+        .segments()
+        .filter_map(|(range, part)| matches!(part, Segment::Text(_)).then_some(range))
+        .collect();
+    assert_eq!(spans.len(), requests.len());
+    spans
+}
+
+fn stage(ed: &mut Editor<impl ReadAt>, requests: &[Request], mode: &str) {
     if mode == "batch" {
-        ed.batch(|b| {
-            for q in requests {
-                b.section("record")
-                    .at(q.row)
-                    .key("name")
-                    .value::<String>(&q.value);
-            }
-        })
-        .unwrap();
+        batch(ed, requests);
     } else {
         let spans = match mode {
-            "spanner" | "toml-edit" => whole(&ed, requests, mode),
-            "lex" | "memmem" => indexed_rows(&ed, requests, mode),
+            "spanner" | "toml-edit" => whole(ed, requests, mode),
+            "lex" | "memmem" => indexed_rows(ed, requests, mode),
             _ => panic!("unknown mode {mode}"),
         };
         assert_eq!(spans.len(), requests.len());
@@ -140,13 +157,14 @@ fn run(input: &Path, requests: &[Request], mode: &str, dest: Option<&Path>) -> V
                 .unwrap();
         }
     }
+}
+
+fn run(input: &Path, requests: &[Request], mode: &str, dest: Option<&Path>) -> Vec<Range<u64>> {
+    let mut ed = Editor::open(input).unwrap();
+    stage(&mut ed, requests, mode);
     let plan = ed.plan().unwrap();
     assert_eq!(plan.len(), ed.source_len());
-    let spans: Vec<_> = plan
-        .segments()
-        .filter_map(|(range, part)| matches!(part, Segment::Text(_)).then_some(range))
-        .collect();
-    assert_eq!(spans.len(), requests.len());
+    let spans = positions(&plan, requests);
     if let Some(dest) = dest {
         let stats = plan.save(dest, SaveOptions::default()).unwrap();
         assert!(stats.cloned, "matched save requires file cloning");
@@ -163,7 +181,7 @@ fn main() {
     assert_eq!(
         args.len(),
         7,
-        "FILE METHOD THREADS ROUNDS plan|save REQUESTS DEST"
+        "FILE METHOD THREADS ROUNDS memory|plan|save REQUESTS DEST"
     );
     let input = Path::new(&args[0]);
     let mode = &args[1];
@@ -183,12 +201,28 @@ fn main() {
         .collect();
     assert!(!requests.is_empty() && requests.windows(2).all(|p| p[0].row < p[1].row));
     let dest = Path::new(&args[6]);
-    assert!(threads > 0 && rounds % 2 == 1 && matches!(phase.as_str(), "plan" | "save"));
+    assert!(threads > 0 && rounds % 2 == 1 && matches!(phase.as_str(), "memory" | "plan" | "save"));
+    let resident = (phase == "memory").then(|| {
+        let bytes = fs::read(input).unwrap();
+        support::lock_buffers(bytes.len());
+        bytes
+    });
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()
         .unwrap();
-    let task = || pool.install(|| run(input, &requests, mode, (phase == "save").then_some(dest)));
+    let task = || {
+        pool.install(|| match resident.as_deref() {
+            Some(bytes) => {
+                let mut ed = Editor::from_source(bytes);
+                stage(&mut ed, &requests, mode);
+                let plan = ed.plan().unwrap();
+                assert_eq!(plan.len(), ed.source_len());
+                positions(&plan, &requests)
+            }
+            None => run(input, &requests, mode, (phase == "save").then_some(dest)),
+        })
+    };
     let spans = task();
     let mut samples = Vec::new();
     for _ in 0..rounds {
@@ -198,7 +232,7 @@ fn main() {
         samples.push((start.elapsed(), cpu.elapsed()));
         assert_eq!(current, spans);
     }
-    if phase == "plan" {
+    if phase != "save" {
         let mut output = fs::File::create(dest).unwrap();
         for (q, span) in requests.iter().zip(&spans) {
             writeln!(output, "{} {} {}", q.row, span.start, span.end).unwrap();

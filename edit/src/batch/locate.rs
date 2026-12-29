@@ -1,7 +1,7 @@
 //! Compile only the requested names. Table IDs point into this small
 //! selector, never into a representation of the input document.
 use super::{Request, Step};
-use crate::{Change, Editor, Replacement, invalid, quote, scan::Event};
+use crate::{Change, Editor, ReadAt, Replacement, invalid, quote, scan::Event};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
@@ -208,7 +208,7 @@ impl Selectors {
 
     fn assignment(
         &mut self,
-        editor: &Editor,
+        editor: &Editor<impl ReadAt>,
         table: Id,
         raw: &str,
         span: Range<u64>,
@@ -257,7 +257,7 @@ impl Selectors {
         })
     }
 
-    fn scan(&mut self, editor: &Editor) -> io::Result<()> {
+    fn scan(&mut self, editor: &Editor<impl ReadAt>) -> io::Result<()> {
         if self.tables[ROOT].edges.len() == 1
             && let Some((name, Edge::Array { rows, .. })) = self.tables[ROOT].edges.iter().next()
             && bare(name)
@@ -281,7 +281,7 @@ impl Selectors {
 
     fn scan_range(
         &mut self,
-        editor: &Editor,
+        editor: &Editor<impl ReadAt>,
         range: Range<u64>,
         mut current: Option<Id>,
     ) -> io::Result<()> {
@@ -317,7 +317,7 @@ fn path(steps: &[Step]) -> String {
         .join(".")
 }
 
-fn newline(editor: &Editor) -> io::Result<&'static str> {
+fn newline(editor: &Editor<impl ReadAt>) -> io::Result<&'static str> {
     let mut sample = [0; 4096];
     let len = editor.source_len().min(sample.len() as u64) as usize;
     editor.read_at(0, &mut sample[..len])?;
@@ -330,7 +330,7 @@ fn newline(editor: &Editor) -> io::Result<&'static str> {
     Ok("\n")
 }
 
-fn needs_newline(editor: &Editor, at: u64) -> io::Result<bool> {
+fn needs_newline(editor: &Editor<impl ReadAt>, at: u64) -> io::Result<bool> {
     if at == 0 {
         return Ok(false);
     }
@@ -346,7 +346,10 @@ fn needs_newline(editor: &Editor, at: u64) -> io::Result<bool> {
     Ok(byte[0] != b'\n')
 }
 
-pub(super) fn resolve(editor: &Editor, requests: Vec<Request>) -> io::Result<Vec<Change>> {
+pub(super) fn resolve(
+    editor: &Editor<impl ReadAt>,
+    requests: Vec<Request>,
+) -> io::Result<Vec<Change>> {
     let mut selectors = Selectors::compile(requests)?;
     selectors.scan(editor)?;
     let Selectors { tables, targets } = selectors;

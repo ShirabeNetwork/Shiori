@@ -20,6 +20,9 @@
 #include <sys/resource.h>
 #include <sys/uio.h>
 #include <unistd.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #ifdef __APPLE__
 #include <sys/clonefile.h>
 #include <dispatch/dispatch.h>
@@ -227,6 +230,9 @@ static std::vector<Patch> locate_raw(std::string_view data, const std::vector<Re
 #ifdef __APPLE__
     dispatch_apply_f(index.offsets.size(), DISPATCH_APPLY_AUTO, &index, MarkerIndex::scan);
 #else
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static)
+#endif
     for (size_t i = 0; i < index.offsets.size(); ++i) MarkerIndex::scan(&index, i);
 #endif
     std::vector<Patch> out;
@@ -270,9 +276,10 @@ int main(int argc, char** argv) try {
     std::string mode(argv[2]);
     int rounds = std::stoi(argv[3]);
     const bool parse = mode == "toml++";
-    const bool resolve = mode == "toml++-plan" || mode == "toml++-save" ||
+    const bool memory = mode == "raw-memory";
+    const bool resolve = memory || mode == "toml++-plan" || mode == "toml++-save" ||
                          mode == "raw-plan" || mode == "raw-save";
-    const bool plan = mode.ends_with("-plan");
+    const bool plan = memory || mode.ends_with("-plan");
     const bool raw = mode.starts_with("raw-");
     if (rounds < 1 || (!parse && (argc != 6 || (!resolve && mode != "mmap" && mode != "clone" && mode != "clone-gcd"))))
         throw std::runtime_error("invalid mode or rounds");
@@ -280,11 +287,16 @@ int main(int argc, char** argv) try {
     std::string bytes;
     std::vector<Patch> changes;
     std::vector<Request> queries;
-    if (parse) {
+    if (parse || memory) {
         bytes.resize(size);
         std::ifstream in(input, std::ios::binary);
         in.read(bytes.data(), bytes.size());
         if (!in) throw std::runtime_error("input read failed");
+        if (memory) {
+            queries = requests(argv[4]);
+            check(mlock(bytes.data(), bytes.size()) == 0, "mlock");
+            std::cout << "locked_kib=" << (size + 1023) / 1024 << " buffers_bytes=" << size << "\n";
+        }
     } else if (resolve) {
         queries = requests(argv[4]);
     } else {
@@ -303,7 +315,7 @@ int main(int argc, char** argv) try {
             if (rows->back().as_table()->at("id").value_or<int64_t>(0) != static_cast<int64_t>(count))
                 throw std::runtime_error("unexpected record id");
         } else if (resolve) {
-            changes = locate(input, size, queries, raw);
+            changes = memory ? locate_raw(bytes, queries) : locate(input, size, queries, raw);
             count = changes.size();
             if (!plan) edit(input, argv[5], size, changes, true, true);
         } else {
@@ -328,7 +340,11 @@ int main(int argc, char** argv) try {
 #ifdef __APPLE__
     automatic |= raw;
 #endif
-    std::cout << std::fixed << std::setprecision(3) << mode << (automatic ? " t=auto n=" : " t=1 n=") << count
+    std::string threads = automatic ? "auto" : "1";
+#if defined(_OPENMP) && !defined(__APPLE__)
+    if (raw) threads = std::to_string(omp_get_max_threads());
+#endif
+    std::cout << std::fixed << std::setprecision(3) << mode << " t=" << threads << " n=" << count
               << " bytes=" << size << " rounds=" << rounds << " median=" << sec * 1000
               << "ms min=" << samples.front().first * 1000 << "ms max=" << samples.back().first * 1000
               << "ms cpu/wall=" << std::setprecision(2) << cores;

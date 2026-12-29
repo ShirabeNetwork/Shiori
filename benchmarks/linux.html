@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shiori · netcup 锁页与文件对照</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,#202830);font:13px/1.5 var(--font-sans,system-ui);font-variant-numeric:tabular-nums}
+main{max-width:820px;margin:auto}
+header,.group{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+nav{display:flex;position:relative;isolation:isolate;border-radius:10px;padding:3px;background:var(--secondary,#edf1f4)}
+nav::before{content:"";position:absolute;inset:3px auto 3px 3px;width:calc((100% - 6px)/4);background:var(--card,#fff);border-radius:7px;box-shadow:0 1px 3px #0002;transform:translateX(calc(var(--i,0)*100%));transition:transform 165ms ease-out;z-index:-1}
+button{color:inherit;cursor:pointer;background:none;border:0;border-radius:7px;width:88px;padding:6px 0;font:inherit;white-space:nowrap}
+button:focus-visible{outline:2px solid var(--ring,#3565a4)}
+button[aria-pressed=true],strong{font-weight:640}
+small,.axis,p{color:var(--muted-foreground,#606973);font-size:12px}
+p{margin:10px 0 0}
+#task{margin:13px 0 7px}
+.row{display:grid;grid-template-columns:66px minmax(0,1fr) 67px 62px;gap:10px;align-items:center;min-height:28px;text-align:right}
+.row>:first-child{text-align:left}
+.axis{min-height:25px}
+.ticks{position:relative;height:18px}
+.ticks span{position:absolute;transform:translateX(-50%)}
+.ticks span:first-child{transform:none}
+.ticks span:last-child{transform:translateX(-100%)}
+.group{border-top:1px solid var(--border,#dee2e6);padding:8px 0 3px}
+.group small{font-weight:500}
+section{padding-bottom:6px}
+#plots{border-bottom:1px solid var(--border,#dee2e6)}
+.track{align-self:stretch;display:flex;align-items:center;background:linear-gradient(to right,var(--border,#dee2e6) 1px,transparent 1px) left/25% 100%;box-shadow:1px 0 var(--border,#dee2e6)}
+.bar{height:11px;width:0;border-radius:0 3px 3px 0;background:var(--chart-1,#6787b2);transition:width 200ms ease-out}
+.primary .bar{background:var(--chart-2,#158476)}
+[hidden]{display:none}
+@media(max-width:550px){
+body{font-size:12px}
+nav{width:100%}button{width:auto;flex:1}
+.row{grid-template-columns:44px minmax(0,1fr) 50px 42px;gap:7px}
+.axis{font-size:11px}
+.group{gap:4px;padding-top:7px}.group small{font-size:11px}
+#task{margin-top:7px}small,p{font-size:11.5px}
+}
+@media(prefers-reduced-motion:reduce){nav::before,.bar{transition:none}}
+</style>
+<main>
+<header>
+<nav aria-label="工作负载"><button>强类型解码</button><button>稀疏定位</button><button>内存输出</button><button>文件保存</button></nav>
+<small>netcup · 4 vCPU · 100 MiB · 627,991 条记录</small>
+</header>
+<div id="task" aria-live="polite"></div>
+<div class="row axis"><span>线程</span><div class="ticks" aria-hidden="true"></div><span>延迟 ms</span><span>用核数</span></div>
+<div id="plots"></div>
+<p id="note"></p>
+<p id="method"></p>
+</main>
+<script>
+// Each pair is [median milliseconds, process CPU time / wall time] from netcup.txt.
+const pages = [
+  {limit:700,task:"输入已锁入内存。两种 Vec 实现都包含分块、解码、合并和释放。",groups:[
+    ["Shiori · 连续 Vec",true,[[180.523,1],[110.420,1.74],[66.971,3.06]]],
+    ["toml-spanner · 分块后合并为 Vec",false,[[652.340,.99],[417.161,1.60],[297.323,3.22]]],
+    ["Shiori · 保留分块",true,[[147.298,.99],[94.283,1.87],[49.692,3.58]]]
+  ],note:"两种 Vec 实现的 4 线程进程中位数范围分别为 62.44–70.25 ms 和 230.56–417.87 ms。保留分块省去合并步骤，结果布局不同。"},
+  {limit:260,task:"锁页后按序号和键定位 62 处，无预建索引，计时到生成补丁为止。",groups:[
+    ["Shiori · 批量路径",true,[[83.682,.99],[44.464,1.92],[25.414,3.66]]],
+    ["toml_parser 词法 + 命中行解析",false,[[246.984,.99],[117.199,1.93],[62.349,3.95]]],
+    ["Rust memmem · 固定格式",false,[[8.289,1],[5.116,1.86],[3.225,3.58]]],
+    ["C++ OpenMP · 固定格式",false,[[10.523,1],[8.100,1.98],[4.513,3.81]]]
+  ],note:"两种固定格式搜索在多行字符串含伪表头时都选错了记录。Shiori 和词法对照在该测试中均命中。"},
+  {limit:10,task:"已知 62 处偏移，在锁定的独立输出缓冲区生成完整的 100 MiB。",groups:[
+    ["Shiori · 按计划直接填充",true,[[7.722,.98],[6.013,1.92],[4.017,3.79]]],
+    ["Rayon · 整份并行复制后覆盖",false,[[8.151,.99],[6.119,1.97],[4.932,3]]]
+  ],note:"两边均复用输出缓冲区，按 512 KiB 分块。4 线程进程中位数范围重叠，分别为 3.47–4.25 ms 和 3.61–5.41 ms。"},
+  {limit:160,task:"锁定源文件缓存页。已知偏移，含暂存、整份写入与重命名，无 fsync。",groups:[
+    ["Shiori · ext4",true,[[136.206,.84],[135.612,1.47],[136.775,1.46]]],
+    ["C++ mmap + writev · ext4",false,[[155.356,.99]]],
+    ["Shiori · tmpfs",true,[[80.307,.99],[62.513,1.67],[57.820,1.85]]],
+    ["C++ mmap + writev · tmpfs",false,[[70.382,.98]]]
+  ],note:"这台虚拟机的 ext4 和 tmpfs 均未克隆文件。每轮修改 852 字节，输出 100 MiB。每项预热后计时 7 轮。"}
+];
+const nav=document.querySelector("nav"), plots=document.querySelector("#plots");
+const ticks=document.querySelector(".ticks");
+for(let i=0;i<5;i++){
+  const mark=document.createElement("span");
+  mark.style.left=i*25+"%";
+  ticks.append(mark);
+}
+for(let g=0;g<4;g++){
+  const section=document.createElement("section");
+  section.innerHTML='<div class="group"><strong></strong><small></small></div>';
+  for(const count of [1,2,4]){
+    const row=document.createElement("div");
+    row.className="row";
+    row.innerHTML='<span>'+count+' 线程</span><div class="track" aria-hidden="true"><div class="bar"></div></div><span></span><span></span>';
+    section.append(row);
+  }
+  plots.append(section);
+}
+const fmt=new Intl.NumberFormat("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+function show(i){
+  const page=pages[i];
+  nav.style.setProperty("--i",i);
+  [...nav.children].forEach((el,k)=>el.setAttribute("aria-pressed",k===i));
+  document.querySelector("#task").textContent=page.task;
+  [...ticks.children].forEach((el,k)=>el.textContent=page.limit*k/4);
+  [...plots.children].forEach((part,g)=>{
+    part.hidden=g>=page.groups.length;
+    if(part.hidden)return;
+    const [label,primary,data]=page.groups[g];
+    part.classList.toggle("primary",primary);
+    part.querySelector("strong").textContent=label;
+    part.querySelector("small").textContent=data.length===3?"4 线程加速 "+fmt.format(data[0][0]/data[2][0])+"×":"单线程基线";
+    part.querySelectorAll(".row").forEach((row,k)=>{
+      row.hidden=k>=data.length;
+      if(row.hidden)return;
+      const [ms,cpu]=data[k];
+      row.querySelector(".bar").style.width=100*ms/page.limit+"%";
+      row.children[2].textContent=fmt.format(ms);
+      row.children[3].textContent=fmt.format(cpu);
+    });
+  });
+  document.querySelector("#note").textContent=page.note;
+  document.querySelector("#method").textContent="柱长表示中位延迟，越短越快。用核数为进程 CPU 时间除以墙钟时间。"+(i===3?"":"每项 3 个独立进程，各计时 11 轮。");
+}
+[...nav.children].forEach((button,i)=>button.onclick=()=>show(i));
+show(0);
+</script>
+</html>

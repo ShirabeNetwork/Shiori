@@ -1,4 +1,4 @@
-use crate::{Plan, Segment, invalid};
+use crate::{Plan, ReadAt, Segment, invalid};
 use rayon::prelude::*;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
@@ -30,26 +30,42 @@ pub struct SaveStats {
     pub output_bytes: u64,
     /// Logical bytes explicitly written, not physical storage traffic.
     pub written_bytes: u64,
+    /// True only when the file saver created a filesystem clone.
     pub cloned: bool,
     pub tasks: u64,
 }
 
-#[cfg(unix)]
-fn write_at(file: &File, offset: u64, bytes: &[u8]) -> io::Result<()> {
-    use std::os::unix::fs::FileExt;
-    file.write_all_at(bytes, offset)
+/// A caller-owned destination for concurrent, disjoint writes. Each call
+/// must write the entire buffer at its assigned offset or return an error.
+pub trait WriteAt: Sync {
+    fn write_all_at(&self, offset: u64, bytes: &[u8]) -> io::Result<()>;
 }
 
-#[cfg(windows)]
-fn write_at(file: &File, mut offset: u64, mut bytes: &[u8]) -> io::Result<()> {
-    use std::os::windows::fs::FileExt;
-    while !bytes.is_empty() {
-        let n = file.seek_write(bytes, offset)?;
-        if n == 0 {
-            return Err(ErrorKind::WriteZero.into());
+impl WriteAt for File {
+    #[cfg(unix)]
+    fn write_all_at(&self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+        use std::os::unix::fs::FileExt;
+        FileExt::write_all_at(self, bytes, offset)
+    }
+
+    #[cfg(windows)]
+    fn write_all_at(&self, mut offset: u64, mut bytes: &[u8]) -> io::Result<()> {
+        use std::os::windows::fs::FileExt;
+        while !bytes.is_empty() {
+            let n = self.seek_write(bytes, offset)?;
+            if n == 0 {
+                return Err(ErrorKind::WriteZero.into());
+            }
+            offset += n as u64;
+            bytes = &bytes[n..];
         }
-        offset += n as u64;
-        bytes = &bytes[n..];
+        Ok(())
+    }
+}
+
+fn check_block(bytes: usize) -> io::Result<()> {
+    if !(1..=64 * 1024 * 1024).contains(&bytes) {
+        return Err(invalid("block size must be in 1..=64 MiB"));
     }
     Ok(())
 }
@@ -74,9 +90,7 @@ impl Plan<'_> {
         options: SaveOptions,
         verify: impl FnOnce(&Path) -> io::Result<()>,
     ) -> io::Result<SaveStats> {
-        if options.block_bytes == 0 || options.block_bytes > 64 * 1024 * 1024 {
-            return Err(invalid("block size must be in 1..=64 MiB"));
-        }
+        check_block(options.block_bytes)?;
         let dest = std::path::absolute(path)?;
         let parent = dest
             .parent()
@@ -84,7 +98,7 @@ impl Plan<'_> {
         let permissions = match dest.symlink_metadata() {
             Ok(m) if m.is_file() => m.permissions(),
             Ok(_) => return Err(invalid("refusing a non-regular destination")),
-            Err(e) if e.kind() == ErrorKind::NotFound => self.source.before.permissions(),
+            Err(e) if e.kind() == ErrorKind::NotFound => self.source.input.before.permissions(),
             Err(e) => return Err(e),
         };
         self.source.unchanged()?;
@@ -103,7 +117,7 @@ impl Plan<'_> {
                 .iter()
                 .any(|p| matches!(&p.segment,Segment::Copy(r) if r.start==p.output.start));
         let cloned =
-            reusable && reflink_copy::reflink_file_to_path(&self.source.file, &temp).is_ok();
+            reusable && reflink_copy::reflink_file_to_path(&self.source.input.file, &temp).is_ok();
         let file = if cloned {
             #[cfg(unix)]
             {
@@ -115,7 +129,8 @@ impl Plan<'_> {
             File::create_new(&temp)?
         };
         file.set_len(self.len)?;
-        let stats = self.render(&file, cloned, options.block_bytes as u64)?;
+        let mut stats = self.render(&file, cloned, options.block_bytes as u64)?;
+        stats.cloned = cloned;
         verify(&temp)?;
         #[cfg(unix)]
         let permissions = {
@@ -131,13 +146,56 @@ impl Plan<'_> {
         fs::rename(&temp, dest)?;
         Ok(stats)
     }
+}
+
+impl<S: ReadAt> Plan<'_, S> {
+    /// Fill an exact-size output slice in parallel, without intermediate
+    /// worker buffers. On error the slice may be partially written.
+    pub fn write_into(&self, out: &mut [u8], block_bytes: usize) -> io::Result<()> {
+        check_block(block_bytes)?;
+        if out.len() as u64 != self.len {
+            return Err(invalid("output length differs from plan"));
+        }
+        self.source.unchanged()?;
+        out.par_chunks_mut(block_bytes)
+            .enumerate()
+            .try_for_each(|(i, chunk)| self.read_at((i * block_bytes) as u64, chunk))?;
+        self.source.unchanged()
+    }
+
+    /// Render to an independent, pre-sized destination in disjoint blocks.
+    /// The caller handles staging, publication and cleanup after an error.
+    /// File destinations must be opened without append mode.
+    pub fn write_parallel(&self, out: &impl WriteAt, block_bytes: usize) -> io::Result<SaveStats> {
+        self.write_blocks(out, false, block_bytes)
+    }
+
+    /// Like [Self::write_parallel], but skip copies already at their final
+    /// offsets. The destination MUST be an independent copy of the input
+    /// resized to [Self::len]. Never write back to the original snapshot.
+    pub fn write_delta(&self, out: &impl WriteAt, block_bytes: usize) -> io::Result<SaveStats> {
+        self.write_blocks(out, true, block_bytes)
+    }
+
+    fn write_blocks(
+        &self,
+        out: &impl WriteAt,
+        reuse: bool,
+        block_bytes: usize,
+    ) -> io::Result<SaveStats> {
+        check_block(block_bytes)?;
+        self.source.unchanged()?;
+        let stats = self.render(out, reuse, block_bytes as u64)?;
+        self.source.unchanged()?;
+        Ok(stats)
+    }
 
     // Only aligned copies are inherited from a clone. A variable-length
     // edit can shift a suffix until another edit cancels the displacement.
-    fn render(&self, file: &File, cloned: bool, block: u64) -> io::Result<SaveStats> {
+    fn render(&self, out: &impl WriteAt, reuse: bool, block: u64) -> io::Result<SaveStats> {
         let mut ranges: Vec<Range<u64>> = Vec::new();
         for p in &self.pieces {
-            if cloned && matches!(&p.segment, Segment::Copy(r) if r.start==p.output.start) {
+            if reuse && matches!(&p.segment, Segment::Copy(r) if r.start==p.output.start) {
                 continue;
             }
             if let Some(last) = ranges.last_mut().filter(|r| r.end == p.output.start) {
@@ -169,7 +227,7 @@ impl Plan<'_> {
                 scratch.resize(n, 0);
             }
             self.read_at(at, &mut scratch[..n])?;
-            write_at(file, at, &scratch[..n])
+            out.write_all_at(at, &scratch[..n])
         };
         if tasks == 1 {
             job(&mut Vec::new(), 0)?;
@@ -194,7 +252,7 @@ impl Plan<'_> {
         Ok(SaveStats {
             output_bytes: self.len,
             written_bytes,
-            cloned,
+            cloned: false,
             tasks,
         })
     }

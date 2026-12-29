@@ -3,7 +3,7 @@ mod locate;
 mod parallel;
 mod value;
 
-use crate::{Editor, SaveOptions, SaveStats, invalid};
+use crate::{Editor, ReadAt, SaveOptions, SaveStats, invalid};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -62,7 +62,7 @@ impl Document {
     }
 }
 
-impl Editor {
+impl<S: ReadAt> Editor<S> {
     /// Stage a batch in original coordinates without saving. The return
     /// value counts requested assignments, not the number of I/O operations.
     pub fn batch(&mut self, build: impl FnOnce(&mut Batch)) -> io::Result<usize> {

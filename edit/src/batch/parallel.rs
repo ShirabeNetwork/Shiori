@@ -3,7 +3,7 @@
 //! constructs. A cut in a multiline value leaves an unfinished left shard.
 //! Never apply speculative locations to the plan before all shards succeed.
 use crate::{
-    Editor,
+    Editor, ReadAt,
     scan::{Event, MAX_NAME, WINDOW},
 };
 use memchr::{memmem::Finder, memrchr};
@@ -108,20 +108,27 @@ fn assignment(bytes: &[u8]) -> Option<&[u8]> {
 
 // Discard simple unselected assignments without creating per-field events.
 // A partial construct anywhere retries the shard with the lexical scanner.
-fn simple_shard(editor: &Editor, range: Range<u64>, header: &[u8]) -> Option<Shard> {
+fn simple_shard(editor: &Editor<impl ReadAt>, range: Range<u64>, header: &[u8]) -> Option<Shard> {
     let mut shard = Shard {
         count: 0,
         marks: Vec::new(),
         end: range.end,
     };
-    let mut buf = vec![0; WINDOW];
+    let resident = editor.input.as_bytes();
+    let mut scratch = Vec::new();
     let mut pos = range.start;
     while pos < range.end {
-        let n = (range.end - pos).min(buf.len() as u64) as usize;
-        editor.read_at(pos, &mut buf[..n]).ok()?;
+        let n = (range.end - pos).min(WINDOW as u64) as usize;
+        let buf = if let Some(bytes) = resident {
+            bytes.get(usize::try_from(pos).ok()?..)?.get(..n)?
+        } else {
+            scratch.resize(n, 0);
+            editor.read_at(pos, &mut scratch).ok()?;
+            &scratch
+        };
         // Reread the incomplete line in the next window. A missing final
         // newline or a line larger than the window falls back.
-        let end = memrchr(b'\n', &buf[..n])? + 1;
+        let end = memrchr(b'\n', buf)? + 1;
         let mut tail = &buf[..end];
         while let Some(&b) = tail.first() {
             tail = match b {
@@ -142,7 +149,7 @@ fn simple_shard(editor: &Editor, range: Range<u64>, header: &[u8]) -> Option<Sha
     (shard.count != 0).then_some(shard)
 }
 
-fn summarize(editor: &Editor, range: Range<u64>, header: &str) -> Option<Shard> {
+fn summarize(editor: &Editor<impl ReadAt>, range: Range<u64>, header: &str) -> Option<Shard> {
     if let Some(shard) = simple_shard(editor, range.clone(), header.as_bytes()) {
         return Some(shard);
     }
@@ -172,7 +179,7 @@ fn summarize(editor: &Editor, range: Range<u64>, header: &str) -> Option<Shard> 
 /// Return None for layouts that need the general, ordered resolver.
 /// Revisit at most one short run per selected row, even across many blocks.
 pub(super) fn windows(
-    editor: &Editor,
+    editor: &Editor<impl ReadAt>,
     name: &str,
     mut selected: Vec<usize>,
 ) -> io::Result<Option<Vec<Window>>> {

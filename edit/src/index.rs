@@ -1,5 +1,5 @@
 //! Optional indexes into the original file. Neither stores a parsed value.
-use crate::{Assignment, Editor};
+use crate::{Assignment, Editor, ReadAt};
 use std::collections::HashMap;
 use std::io;
 use std::ops::{ControlFlow, Range};
@@ -43,7 +43,7 @@ impl ValueIndex {
     }
 }
 
-impl Editor {
+impl<S: ReadAt> Editor<S> {
     /// Select which literal header/key pairs to index in a single scan.
     /// The result is independent of later edits to the pending plan.
     pub fn index(&self, mut select: impl FnMut(&str, &str) -> bool) -> io::Result<ValueIndex> {

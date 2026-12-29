@@ -1,5 +1,13 @@
 # Shiori 基准
 
+## Linux 锁页与文件系统对照
+
+[netcup 结果与复现](linux.md) · [延迟图](linux.html) · [原始数据](netcup.txt) · [运行脚本](linux.py)
+
+在 4 vCPU 虚拟机上分别测量纯内存解码、稀疏定位、完整内存输出及锁住源文件缓存页的 ext4 和 tmpfs。4 线程输出连续 Vec 时，Shiori 为 66.97 ms，分块 toml-spanner 为 297.32 ms。已知位置时，从 1 到 4 线程，Shiori 完整内存输出加速 1.92 倍，ext4 整份保存的中位耗时基本不变。
+
+## Apple M4
+
 [新强基线原始输出](m4-strong.txt) · [首轮跨语言测试](m4-compare.txt) · [可切换工作负载的线程图](scaling.html) · [首轮块大小和数据布局实验](m4.txt)
 
 测试机为 Apple M4，4 个性能核和 6 个能效核，16 GiB 内存，macOS 26.5.2，USB 接入的 APFS SSD。Rust 1.95.0 release，C++20 Apple Clang 21，使用 `-O3 -march=native -DNDEBUG`。系统默认调度，不绑核。各实现使用同一份 104,857,600 字节的文件。它有 627,991 条表数组记录，字段顺序稳定，字符串均为 ASCII，适合按已知模式解码。结果不能外推到任意 TOML 布局、硬件或存储设备。
