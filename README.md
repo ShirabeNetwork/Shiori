@@ -108,12 +108,14 @@ assert_eq!(stats.general_blocks, 0);
 
 在 Apple M4 上读取 [SampleTestFiles 的 100 MiB 样本](https://www.sampletestfiles.com/sample-files/toml/100mb/) 的密集版本。627,991 条表数组记录的字段顺序稳定，适合按已知结构直接解码。
 
-- 分块强类型解码由单线程 76.90 ms 降到 10 线程 11.95 ms，提速 6.43 倍。输出连续 `Vec` 时为 13.93 ms。单线程 `toml-spanner` 原生派生解码为 314.95 ms。
+- 两边都用 10 线程、输出连续 `Vec` 时，Shiori 为 16.88 ms，基准程序用 Rayon 分块调用 `toml-spanner` 为 42.95 ms，速度相差 2.54 倍。首轮测量中，保留分块的 Shiori 强类型解码由单线程 76.90 ms 降到 10 线程 11.95 ms。
+- 不预建索引，按序号定位 62 个名字并生成补丁，Shiori 10 线程用时 10.74 ms，峰值 RSS 为 4.80 MiB。并行词法扫描加 `toml-spanner` 解析命中行为 20.21 ms。固定格式的 Rust 和 C++ 搜索只需 3.49 和 3.96 ms，但两者在含伪表头的合法 TOML 中都选错了记录。
+- 含 APFS 差分保存时，Shiori 三次进程中位数为 34.83、43.22、38.91 ms。USB SSD 上的延迟波动明显。
 - 完整通用树的成本较高，10 线程用时 378.26 ms。同一份文件的单线程 `toml-spanner` 树为 292.07 ms，C++ `toml++` 树为 748.75 ms。
 - 已知范围时，APFS 克隆后修改 62 处仅显式写入 852 字节。10 线程两次测试的中位数为 33.30 和 25.40 ms。强制完整输出时，单线程 C++ `mmap + writev` 在本机更快。
 - 用 `rewrite_to` 改写全部 627,991 个名字，含读取和完整文件输出共 2.47 秒，进程峰值 RSS 为 2.58 MiB。
 
-[基准方法、线程扩展、内存和跨语言对照](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md) · [原始测量](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/m4-compare.txt) · [交互图表](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/scaling.html)
+[基准方法、线程扩展、内存和跨语言对照](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md) · [强基线原始测量](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/m4-strong.txt) · [强基线图表](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/strong.html) · [线程扩展图表](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/scaling.html)
 
 ## 测试和复现
 
@@ -128,10 +130,10 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 
 ```sh
 ./fixtures/generate.sh
-./benchmarks/compare.sh
+./benchmarks/compare.sh strong
 ```
 
-生成器需要 Node 24 和 curl，跨语言基准另需 Python 3 和 C++20 编译器。脚本会下载并执行第三方生成器和编译第三方头文件。详见[复现说明](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md)。
+生成器需要 Node 24 和 curl，跨语言基准另需 Python 3 和 C++20 编译器。脚本会下载并执行第三方生成器和编译第三方头文件。省略 `strong` 可运行全套基准。详见[复现说明](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md)。
 
 ## 许可
 

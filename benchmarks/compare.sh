@@ -1,9 +1,9 @@
 #!/bin/sh
-# Usage: ./benchmarks/compare.sh [all|parse|edit|clone|dense|index]
+# Usage: ./benchmarks/compare.sh [all|strong|parse|edit|clone|dense|index]
 set -eu
 cd "$(dirname "$0")/.."
 part=${1:-all}
-case "$part" in all|parse|edit|clone|dense|index) ;; *) echo 'expected all, parse, edit, clone, dense or index' >&2; exit 2 ;; esac
+case "$part" in all|strong|parse|edit|clone|dense|index) ;; *) echo 'expected all, strong, parse, edit, clone, dense or index' >&2; exit 2 ;; esac
 target=${CARGO_TARGET_DIR:-target}
 bin="$target/release/examples"
 deps="$target/benchdeps"
@@ -14,7 +14,7 @@ if [ ! -f "$deps/toml.hpp" ]; then
     curl -fsSL https://raw.githubusercontent.com/marzer/tomlplusplus/v3.5.2/toml.hpp -o "$deps/toml.hpp.tmp"
     mv "$deps/toml.hpp.tmp" "$deps/toml.hpp"
 fi
-cargo build --locked --release --example throughput --example patch
+cargo build --locked --release --example throughput --example patch --example locate
 "${CXX:-c++}" -std=c++20 -O3 -march=native -DNDEBUG -I "$deps" benchmarks/baseline.cpp -o "$deps/baseline"
 temp=$(mktemp -d "$deps/run.XXXXXXXX")
 trap 'rm -rf "$temp"' EXIT
@@ -27,6 +27,52 @@ measure() {
         "$@"
     fi
 }
+
+if [ "$part" = strong ] || [ "$part" = all ]; then
+    echo "100 MiB, continuous typed Vec from memory, 256 KiB blocks"
+    "$bin/throughput" "$dense" verify 10
+    for n in 1 4 10; do
+        measure "$bin/throughput" "$dense" vec "$n" 11
+        measure "$bin/throughput" "$dense" spanner-split "$n" 11
+    done
+    for mode in spanner-split vec vec spanner-split; do
+        measure "$bin/throughput" "$dense" "$mode" 10 11
+    done
+    measure "$bin/throughput" "$dense" spanner 1 7
+    echo "100 MiB, independent row and value queries"
+    python3 benchmarks/workload.py "$dense" "$temp/reference" --requests "$temp/queries"
+    queries() {
+        result="$temp/$1-$2-$phase"
+        case "$1" in
+            raw|toml++) measure "$deps/baseline" "$dense" "$1-$phase" "$3" "$temp/queries" "$result" ;;
+            *) measure "$bin/locate" "$dense" "$1" "$2" "$3" "$phase" "$temp/queries" "$result" ;;
+        esac
+        if [ "$phase" = plan ]; then
+            python3 benchmarks/workload.py "$dense" "$temp/reference" --positions "$result"
+        else
+            python3 benchmarks/workload.py "$dense" "$temp/reference" "$result"
+        fi
+        rm "$result"
+    }
+    for phase in plan save; do
+        if [ "$phase" = save ] && ! { [ "$(uname -s)" = Darwin ] && cp -c "$dense" "$temp/cow-test" 2>/dev/null; }; then
+            echo "Skipping matched saves, requires APFS cloning on macOS"
+            break
+        fi
+        echo "$phase, file open and lookup included"
+        for mode in batch lex memmem; do queries "$mode" 1 11; done
+        # Vary order across three fresh processes per parallel implementation.
+        for order in 'batch lex memmem raw' 'raw memmem lex batch' 'lex raw batch memmem'; do
+            for mode in $order; do queries "$mode" 10 11; done
+        done
+        queries spanner 10 7
+        queries toml++ auto 7
+        queries toml-edit 10 5
+        echo "$phase results match the reference"
+    done
+    python3 benchmarks/probe.py "$bin/locate" "$deps/baseline"
+    if [ "$part" = strong ]; then exit 0; fi
+fi
 
 if [ "$part" = all ] || [ "$part" = parse ]; then
     echo "100 MiB, parse from memory"

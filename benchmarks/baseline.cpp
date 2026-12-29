@@ -147,22 +147,146 @@ static void edit(const fs::path& input, const fs::path& dest, size_t size,
     fs::remove(staging);
 }
 
+struct Request {
+    size_t row;
+    std::string value;
+};
+
+static std::vector<Request> requests(const char* path) {
+    std::ifstream in(path);
+    std::vector<Request> queries;
+    size_t row;
+    std::string text;
+    while (in >> row >> text) {
+        if ((!queries.empty() && queries.back().row >= row) ||
+            text.find_first_not_of('X') != std::string::npos)
+            throw std::runtime_error("expected ordered fixture queries");
+        queries.push_back({row, text});
+    }
+    if (!in.eof() || queries.empty()) throw std::runtime_error("invalid queries");
+    return queries;
+}
+
+static void add(std::vector<Patch>& out, std::string_view input,
+                const Request& q, size_t start, size_t end) {
+    auto text = "\"" + q.value + "\"";
+    if (start >= end || end > input.size() || end - start != text.size() ||
+        input[start] != '"' || input[end - 1] != '"' ||
+        (!out.empty() && start < out.back().start + out.back().text.size()))
+        throw std::runtime_error("unexpected name span");
+    out.push_back({start, std::move(text)});
+}
+
+static std::vector<Patch> locate_toml(std::string_view data, const std::vector<Request>& queries) {
+    auto doc = toml::parse(data);
+    auto* rows = doc["record"].as_array();
+    if (!rows || rows->size() <= queries.back().row) throw std::runtime_error("missing records");
+    std::vector<Patch> out;
+    size_t line = 1, start = 0;
+    for (const auto& q : queries) {
+        // toml++ supplies 1-based lines and code-point columns. The benchmark
+        // has ASCII, single-line names. Convert all queries in one forward pass.
+        const auto& src = rows->get(q.row)->as_table()->at("name").source();
+        if (src.begin.line < line || src.begin.line != src.end.line)
+            throw std::runtime_error("expected ordered single-line names");
+        while (line < src.begin.line) {
+            auto lf = data.find('\n', start);
+            if (lf == data.npos) throw std::runtime_error("line out of range");
+            start = lf + 1;
+            ++line;
+        }
+        add(out, data, q, start + src.begin.column - 1, start + src.end.column - 1);
+    }
+    return out;
+}
+
+// Fixed-layout text baseline. No handling of TOML quoting, multiline strings,
+// comments or equivalent header spellings. Only for the dense LF fixture.
+struct MarkerIndex {
+    static constexpr size_t block = 512 * 1024;
+    static constexpr std::string_view marker = "[[record]]\n";
+    std::string_view data;
+    std::vector<std::vector<size_t>> offsets;
+
+    static void scan(void* context, size_t i) {
+        auto& self = *static_cast<MarkerIndex*>(context);
+        auto& found = self.offsets[i];
+        const size_t start = i * block;
+        // Allow a match to straddle the right boundary. Ownership is by start.
+        auto part = self.data.substr(start, block + marker.size() - 1);
+        found.reserve(block / 128);
+        for (size_t p = 0; (p = part.find(marker, p)) != part.npos; p += marker.size()) {
+            if (start + p == 0 || self.data[start + p - 1] == '\n') found.push_back(start + p);
+        }
+    }
+};
+
+static std::vector<Patch> locate_raw(std::string_view data, const std::vector<Request>& queries) {
+    MarkerIndex index{data, {}};
+    index.offsets.resize((data.size() + index.block - 1) / index.block);
+#ifdef __APPLE__
+    dispatch_apply_f(index.offsets.size(), DISPATCH_APPLY_AUTO, &index, MarkerIndex::scan);
+#else
+    for (size_t i = 0; i < index.offsets.size(); ++i) MarkerIndex::scan(&index, i);
+#endif
+    std::vector<Patch> out;
+    size_t first = 0;
+    constexpr std::string_view key = "\nname = \"";
+    for (const auto& part : index.offsets) {
+        while (out.size() < queries.size() && queries[out.size()].row < first + part.size()) {
+            const auto& q = queries[out.size()];
+            const size_t pos = part[q.row - first];
+            const size_t stop = data.find(index.marker, pos + index.marker.size());
+            auto row = data.substr(pos, stop - pos);
+            auto key_at = row.find(key);
+            if (key_at == row.npos) throw std::runtime_error("no name");
+            auto begin = key_at + key.size() - 1;
+            auto end = row.find('"', begin + 1);
+            if (end == row.npos) throw std::runtime_error("unclosed name");
+            add(out, data, q, pos + begin, pos + end + 1);
+        }
+        first += part.size();
+    }
+    if (out.size() != queries.size()) throw std::runtime_error("record not found");
+    return out;
+}
+
+static std::vector<Patch> locate(const fs::path& input, size_t size,
+                                const std::vector<Request>& queries, bool raw) {
+    auto fd = open(input.c_str(), O_RDONLY);
+    check(fd >= 0, "open input");
+    auto* ptr = static_cast<char*>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
+    check(ptr != MAP_FAILED, "mmap");
+    std::string_view data(ptr, size);
+    auto result = raw ? locate_raw(data, queries) : locate_toml(data, queries);
+    check(munmap(ptr, size) == 0, "munmap");
+    check(close(fd) == 0, "close input");
+    return result;
+}
+
 int main(int argc, char** argv) try {
     if (argc != 4 && argc != 6) throw std::runtime_error("FILE MODE ROUNDS [PATCHES DEST]");
     fs::path input(argv[1]);
     std::string mode(argv[2]);
     int rounds = std::stoi(argv[3]);
     const bool parse = mode == "toml++";
-    if (rounds < 1 || (!parse && (argc != 6 || (mode != "mmap" && mode != "clone" && mode != "clone-gcd"))))
+    const bool resolve = mode == "toml++-plan" || mode == "toml++-save" ||
+                         mode == "raw-plan" || mode == "raw-save";
+    const bool plan = mode.ends_with("-plan");
+    const bool raw = mode.starts_with("raw-");
+    if (rounds < 1 || (!parse && (argc != 6 || (!resolve && mode != "mmap" && mode != "clone" && mode != "clone-gcd"))))
         throw std::runtime_error("invalid mode or rounds");
     const auto size = fs::file_size(input);
     std::string bytes;
     std::vector<Patch> changes;
+    std::vector<Request> queries;
     if (parse) {
         bytes.resize(size);
         std::ifstream in(input, std::ios::binary);
         in.read(bytes.data(), bytes.size());
         if (!in) throw std::runtime_error("input read failed");
+    } else if (resolve) {
+        queries = requests(argv[4]);
     } else {
         changes = patches(argv[4], size);
     }
@@ -178,6 +302,10 @@ int main(int argc, char** argv) try {
             count = rows->size();
             if (rows->back().as_table()->at("id").value_or<int64_t>(0) != static_cast<int64_t>(count))
                 throw std::runtime_error("unexpected record id");
+        } else if (resolve) {
+            changes = locate(input, size, queries, raw);
+            count = changes.size();
+            if (!plan) edit(input, argv[5], size, changes, true, true);
         } else {
             edit(input, argv[5], size, changes, mode != "mmap", mode == "clone-gcd");
             count = changes.size();
@@ -187,9 +315,29 @@ int main(int argc, char** argv) try {
     }
     std::sort(samples.begin(), samples.end());
     const auto [sec, cores] = samples[rounds / 2];
-    std::cout << std::fixed << std::setprecision(3) << mode << (mode == "clone-gcd" ? " t=auto n=" : " t=1 n=") << count
+    if (plan) {
+        std::ofstream out(argv[5]);
+        for (size_t i = 0; i < count; ++i) {
+            const auto& p = changes[i];
+            out << queries[i].row << " " << p.start << " " << p.start + p.text.size() << "\n";
+        }
+        out.close();
+        if (!out) throw std::runtime_error("cannot write plan");
+    }
+    bool automatic = mode == "clone-gcd" || (resolve && !plan);
+#ifdef __APPLE__
+    automatic |= raw;
+#endif
+    std::cout << std::fixed << std::setprecision(3) << mode << (automatic ? " t=auto n=" : " t=1 n=") << count
               << " bytes=" << size << " rounds=" << rounds << " median=" << sec * 1000
-              << "ms cpu/wall=" << std::setprecision(2) << cores << "\n";
+              << "ms min=" << samples.front().first * 1000 << "ms max=" << samples.back().first * 1000
+              << "ms cpu/wall=" << std::setprecision(2) << cores;
+    if (resolve) {
+        size_t written = 0;
+        if (!plan) for (const auto& p : changes) written += p.text.size();
+        std::cout << " written=" << written << " cloned=" << std::boolalpha << !plan;
+    }
+    std::cout << "\n";
 } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";
     return 1;

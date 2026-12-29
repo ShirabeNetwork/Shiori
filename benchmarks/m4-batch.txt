@@ -1,21 +1,21 @@
 62 edits, 852 replacement bytes
 Resolve and plan 62 sparse changes, no output
-scan-plan t=1 n=62 bytes=104857600 rounds=7 median=194.543ms cpu/wall=0.99 written=0 cloned=false tasks=0 block=512KiB
-peak_rss_bytes=2392064
-batch-plan t=1 n=62 bytes=104857600 rounds=11 median=182.438ms cpu/wall=1.00 written=0 cloned=false tasks=0 block=512KiB
-peak_rss_bytes=3227648
-batch-plan t=2 n=62 bytes=104857600 rounds=11 median=93.773ms cpu/wall=1.98 written=0 cloned=false tasks=0 block=512KiB
-peak_rss_bytes=3358720
-batch-plan t=4 n=62 bytes=104857600 rounds=11 median=52.138ms cpu/wall=3.87 written=0 cloned=false tasks=0 block=512KiB
-peak_rss_bytes=3948544
-batch-plan t=6 n=62 bytes=104857600 rounds=11 median=48.399ms cpu/wall=5.49 written=0 cloned=false tasks=0 block=512KiB
-peak_rss_bytes=4423680
-batch-plan t=8 n=62 bytes=104857600 rounds=11 median=46.983ms cpu/wall=7.62 written=0 cloned=false tasks=0 block=512KiB
-peak_rss_bytes=5111808
-batch-plan t=10 n=62 bytes=104857600 rounds=11 median=38.821ms cpu/wall=8.96 written=0 cloned=false tasks=0 block=512KiB
-peak_rss_bytes=5423104
+scan-plan t=1 n=62 bytes=104857600 rounds=7 median=203.655ms cpu/wall=0.99 written=0 cloned=false tasks=0 block=512KiB
+peak_rss_bytes=2359296
+batch-plan t=1 n=62 bytes=104857600 rounds=11 median=65.809ms cpu/wall=0.94 written=0 cloned=false tasks=0 block=512KiB
+peak_rss_bytes=3145728
+batch-plan t=2 n=62 bytes=104857600 rounds=11 median=33.216ms cpu/wall=1.90 written=0 cloned=false tasks=0 block=512KiB
+peak_rss_bytes=3407872
+batch-plan t=4 n=62 bytes=104857600 rounds=11 median=22.176ms cpu/wall=3.46 written=0 cloned=false tasks=0 block=512KiB
+peak_rss_bytes=4046848
+batch-plan t=6 n=62 bytes=104857600 rounds=11 median=16.171ms cpu/wall=5.05 written=0 cloned=false tasks=0 block=512KiB
+peak_rss_bytes=4669440
+batch-plan t=8 n=62 bytes=104857600 rounds=11 median=16.031ms cpu/wall=5.55 written=0 cloned=false tasks=0 block=512KiB
+peak_rss_bytes=5144576
+batch-plan t=10 n=62 bytes=104857600 rounds=11 median=12.707ms cpu/wall=6.93 written=0 cloned=false tasks=0 block=512KiB
+peak_rss_bytes=5537792
 Resolve, plan and save
-scan-auto t=10 n=62 bytes=104857600 rounds=7 median=213.355ms cpu/wall=0.96 written=852 cloned=true tasks=62 block=512KiB
-peak_rss_bytes=2818048
-batch t=10 n=62 bytes=104857600 rounds=7 median=66.900ms cpu/wall=5.30 written=852 cloned=true tasks=62 block=512KiB
-peak_rss_bytes=5455872
+scan-auto t=10 n=62 bytes=104857600 rounds=7 median=211.759ms cpu/wall=0.98 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2752512
+batch t=10 n=62 bytes=104857600 rounds=7 median=44.324ms cpu/wall=2.11 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=5226496

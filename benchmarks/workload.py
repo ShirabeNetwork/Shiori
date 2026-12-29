@@ -56,11 +56,23 @@ if __name__ == "__main__":
     src, plan = map(Path, sys.argv[1:3])
     if sys.argv[2] == "--dense":
         check_dense(src, Path(sys.argv[3]))
-    elif len(sys.argv) == 3:
+    elif len(sys.argv) == 3 or sys.argv[3] == "--requests":
         edits = list(select(src))
         if not edits:
             raise ValueError("expected the dense record sample")
         plan.write_text("".join(f"{r} {a} {b}\n" for r, a, b in edits))
+        if len(sys.argv) > 3:
+            # Only the ordinal and the unquoted replacement go to the
+            # path-based benchmarks. Keep the reference offsets private.
+            Path(sys.argv[4]).write_text("".join(
+                f"{r} {'X' * (b-a-2)}\n" for r, a, b in edits
+            ))
         print(f"{len(edits)} edits, {sum(b-a for _, a, b in edits)} replacement bytes")
+    elif sys.argv[3] == "--positions":
+        def positions(path):
+            return [tuple(map(int, row.split())) for row in path.read_text().splitlines()]
+        for expected, actual in zip_longest(positions(plan), positions(Path(sys.argv[4]))):
+            if expected != actual:
+                raise ValueError(f"expected edit {expected}, got {actual}")
     else:
         check_output(src, Path(sys.argv[3]), plan)

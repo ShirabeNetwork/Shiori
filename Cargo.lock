@@ -169,6 +169,7 @@ dependencies = [
  "toml-spanner",
  "toml-test-data",
  "toml_edit",
+ "toml_parser",
 ]
 
 [[package]]

@@ -1,0 +1,110 @@
+100 MiB, continuous typed Vec from memory, 256 KiB blocks
+627991 records match the full typed parse (chunks, vec, serde, toml-spanner whole and split), Stats { path: Direct, blocks: 399, general_blocks: 0 }
+vec t=1 block=256KiB n=627991 bytes=104857600 rounds=11 median=80.943ms 1235.4MiB/s min=80.418ms max=82.141ms cpu/wall=1.00 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=252116992
+spanner-split t=1 block=256KiB n=627991 bytes=104857600 rounds=11 median=213.485ms 468.4MiB/s min=209.439ms max=227.772ms cpu/wall=1.00 None
+peak_rss_bytes=704397312
+vec t=4 block=256KiB n=627991 bytes=104857600 rounds=11 median=24.001ms 4166.5MiB/s min=22.381ms max=27.550ms cpu/wall=3.71 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=267239424
+spanner-split t=4 block=256KiB n=627991 bytes=104857600 rounds=11 median=70.019ms 1428.2MiB/s min=63.620ms max=75.519ms cpu/wall=3.50 None
+peak_rss_bytes=749125632
+vec t=10 block=256KiB n=627991 bytes=104857600 rounds=11 median=17.812ms 5614.3MiB/s min=17.423ms max=22.290ms cpu/wall=6.65 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=258326528
+spanner-split t=10 block=256KiB n=627991 bytes=104857600 rounds=11 median=42.947ms 2328.5MiB/s min=40.950ms max=56.232ms cpu/wall=7.95 None
+peak_rss_bytes=733544448
+spanner-split t=10 block=256KiB n=627991 bytes=104857600 rounds=11 median=42.049ms 2378.2MiB/s min=39.946ms max=53.644ms cpu/wall=8.33 None
+peak_rss_bytes=753467392
+vec t=10 block=256KiB n=627991 bytes=104857600 rounds=11 median=16.056ms 6228.2MiB/s min=14.930ms max=19.254ms cpu/wall=7.21 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=261341184
+vec t=10 block=256KiB n=627991 bytes=104857600 rounds=11 median=16.884ms 5922.9MiB/s min=14.555ms max=19.159ms cpu/wall=7.06 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=255950848
+spanner-split t=10 block=256KiB n=627991 bytes=104857600 rounds=11 median=50.683ms 1973.0MiB/s min=43.774ms max=60.651ms cpu/wall=6.80 None
+peak_rss_bytes=720322560
+spanner t=1 block=256KiB n=627991 bytes=104857600 rounds=7 median=335.475ms 298.1MiB/s min=328.646ms max=341.602ms cpu/wall=1.00 None
+peak_rss_bytes=868646912
+100 MiB, independent row and value queries
+62 edits, 852 replacement bytes
+plan, file open and lookup included
+batch-plan t=1 n=62 bytes=104857600 rounds=11 median=61.592ms min=60.135ms max=62.552ms cpu/wall=1.00 written=0 cloned=false
+peak_rss_bytes=3178496
+lex-plan t=1 n=62 bytes=104857600 rounds=11 median=134.912ms min=132.917ms max=139.608ms cpu/wall=1.00 written=0 cloned=false
+peak_rss_bytes=7405568
+memmem-plan t=1 n=62 bytes=104857600 rounds=11 median=13.233ms min=13.028ms max=13.576ms cpu/wall=1.00 written=0 cloned=false
+peak_rss_bytes=6799360
+batch-plan t=10 n=62 bytes=104857600 rounds=11 median=10.499ms min=9.796ms max=11.010ms cpu/wall=7.85 written=0 cloned=false
+peak_rss_bytes=5210112
+lex-plan t=10 n=62 bytes=104857600 rounds=11 median=20.211ms min=19.944ms max=23.706ms cpu/wall=9.46 written=0 cloned=false
+peak_rss_bytes=16859136
+memmem-plan t=10 n=62 bytes=104857600 rounds=11 median=3.489ms min=3.188ms max=3.900ms cpu/wall=8.02 written=0 cloned=false
+peak_rss_bytes=18825216
+raw-plan t=auto n=62 bytes=104857600 rounds=11 median=4.195ms min=3.915ms max=6.488ms cpu/wall=8.50 written=0 cloned=false
+peak_rss_bytes=113328128
+raw-plan t=auto n=62 bytes=104857600 rounds=11 median=3.956ms min=3.638ms max=4.564ms cpu/wall=7.38 written=0 cloned=false
+peak_rss_bytes=113278976
+memmem-plan t=10 n=62 bytes=104857600 rounds=11 median=3.402ms min=3.242ms max=4.113ms cpu/wall=9.19 written=0 cloned=false
+peak_rss_bytes=18808832
+lex-plan t=10 n=62 bytes=104857600 rounds=11 median=20.038ms min=19.615ms max=21.552ms cpu/wall=9.46 written=0 cloned=false
+peak_rss_bytes=19316736
+batch-plan t=10 n=62 bytes=104857600 rounds=11 median=10.740ms min=9.921ms max=11.677ms cpu/wall=7.87 written=0 cloned=false
+peak_rss_bytes=5029888
+lex-plan t=10 n=62 bytes=104857600 rounds=11 median=20.679ms min=19.694ms max=23.393ms cpu/wall=9.12 written=0 cloned=false
+peak_rss_bytes=17006592
+raw-plan t=auto n=62 bytes=104857600 rounds=11 median=3.755ms min=3.520ms max=4.131ms cpu/wall=7.91 written=0 cloned=false
+peak_rss_bytes=113246208
+batch-plan t=10 n=62 bytes=104857600 rounds=11 median=10.869ms min=10.014ms max=12.937ms cpu/wall=7.55 written=0 cloned=false
+peak_rss_bytes=5210112
+memmem-plan t=10 n=62 bytes=104857600 rounds=11 median=3.936ms min=3.252ms max=4.602ms cpu/wall=6.72 written=0 cloned=false
+peak_rss_bytes=18137088
+spanner-plan t=10 n=62 bytes=104857600 rounds=7 median=355.316ms min=340.905ms max=407.635ms cpu/wall=0.98 written=0 cloned=false
+peak_rss_bytes=1079574528
+toml++-plan t=1 n=62 bytes=104857600 rounds=7 median=821.347ms min=791.314ms max=854.416ms cpu/wall=1.00 written=0 cloned=false
+peak_rss_bytes=1022951424
+toml-edit-plan t=10 n=62 bytes=104857600 rounds=5 median=2650.524ms min=2415.676ms max=3895.364ms cpu/wall=0.84 written=0 cloned=false
+peak_rss_bytes=3104112640
+plan results match the reference
+save, file open and lookup included
+batch-save t=1 n=62 bytes=104857600 rounds=11 median=104.165ms min=85.037ms max=110.361ms cpu/wall=0.64 written=852 cloned=true
+peak_rss_bytes=3325952
+lex-save t=1 n=62 bytes=104857600 rounds=11 median=161.596ms min=159.028ms max=246.020ms cpu/wall=0.87 written=852 cloned=true
+peak_rss_bytes=7520256
+memmem-save t=1 n=62 bytes=104857600 rounds=11 median=64.248ms min=44.802ms max=91.397ms cpu/wall=0.32 written=852 cloned=true
+peak_rss_bytes=7536640
+batch-save t=10 n=62 bytes=104857600 rounds=11 median=34.829ms min=27.150ms max=46.936ms cpu/wall=2.62 written=852 cloned=true
+peak_rss_bytes=5619712
+lex-save t=10 n=62 bytes=104857600 rounds=11 median=39.467ms min=34.920ms max=82.796ms cpu/wall=5.05 written=852 cloned=true
+peak_rss_bytes=16744448
+memmem-save t=10 n=62 bytes=104857600 rounds=11 median=30.032ms min=22.615ms max=33.929ms cpu/wall=1.35 written=852 cloned=true
+peak_rss_bytes=19021824
+raw-save t=auto n=62 bytes=104857600 rounds=11 median=27.218ms min=22.773ms max=34.505ms cpu/wall=1.41 written=852 cloned=true
+peak_rss_bytes=113295360
+raw-save t=auto n=62 bytes=104857600 rounds=11 median=28.456ms min=21.895ms max=35.530ms cpu/wall=1.36 written=852 cloned=true
+peak_rss_bytes=113311744
+memmem-save t=10 n=62 bytes=104857600 rounds=11 median=32.703ms min=20.263ms max=111.241ms cpu/wall=1.19 written=852 cloned=true
+peak_rss_bytes=20316160
+lex-save t=10 n=62 bytes=104857600 rounds=11 median=65.304ms min=51.347ms max=84.923ms cpu/wall=2.98 written=852 cloned=true
+peak_rss_bytes=22642688
+batch-save t=10 n=62 bytes=104857600 rounds=11 median=43.216ms min=38.916ms max=89.608ms cpu/wall=2.16 written=852 cloned=true
+peak_rss_bytes=5586944
+lex-save t=10 n=62 bytes=104857600 rounds=11 median=50.797ms min=35.580ms max=83.945ms cpu/wall=3.97 written=852 cloned=true
+peak_rss_bytes=18333696
+raw-save t=auto n=62 bytes=104857600 rounds=11 median=38.388ms min=23.063ms max=63.875ms cpu/wall=0.97 written=852 cloned=true
+peak_rss_bytes=113295360
+batch-save t=10 n=62 bytes=104857600 rounds=11 median=38.907ms min=28.195ms max=47.815ms cpu/wall=2.38 written=852 cloned=true
+peak_rss_bytes=5701632
+memmem-save t=10 n=62 bytes=104857600 rounds=11 median=34.701ms min=27.539ms max=100.089ms cpu/wall=1.19 written=852 cloned=true
+peak_rss_bytes=20856832
+spanner-save t=10 n=62 bytes=104857600 rounds=7 median=337.597ms min=328.598ms max=365.002ms cpu/wall=0.99 written=852 cloned=true
+peak_rss_bytes=868909056
+toml++-save t=auto n=62 bytes=104857600 rounds=7 median=862.259ms min=802.463ms max=963.259ms cpu/wall=0.99 written=852 cloned=true
+peak_rss_bytes=1023131648
+toml-edit-save t=10 n=62 bytes=104857600 rounds=5 median=3072.196ms min=2490.986ms max=3228.787ms cpu/wall=0.76 written=852 cloned=true
+peak_rss_bytes=3466493952
+save results match the reference
+Multiline string with a header-shaped line, untimed position check
+batch matches both target records
+lex matches both target records
+spanner matches both target records
+toml-edit matches both target records
+toml++ matches both target records
+memmem selects the preceding records (literal marker counted as a header)
+raw selects the preceding records (literal marker counted as a header)

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shiori 与 Rust、C++ 强基线实测</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,#212936);font:13px/1.5 var(--font-sans,system-ui);font-variant-numeric:tabular-nums}
+main{max-width:860px;margin:auto}
+header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+nav{display:flex;background:var(--secondary,#edf0f2);position:relative;border-radius:9px;padding:3px}
+nav::before{content:"";position:absolute;inset:3px auto 3px 3px;border-radius:7px;box-shadow:0 1px 3px #0001;background:var(--card,#fff);width:calc((100% - 6px)/4);transform:translateX(calc(var(--i,0) * 100%));transition:transform 170ms ease-out}
+button{color:inherit;position:relative;cursor:pointer;text-align:center;border:0;border-radius:7px;background:none;padding:6px 0;font:inherit;width:85px}
+button[aria-pressed=true]{font-weight:620}
+button:focus-visible{outline:2px solid var(--ring,#3565a4)}
+small,p,.axis{color:var(--muted-foreground,#606973);font-size:12px}
+.row{display:grid;grid-template-columns:166px minmax(74px,1fr) 76px 76px;gap:12px;align-items:center;text-align:right;min-height:34px}
+.row span:first-child,.row span:nth-child(2){text-align:left}
+.axis{border-bottom:1px solid var(--border,#dee2e6);margin:7px 0 5px}
+.track{height:11px;border-radius:3px;background:color-mix(in srgb,currentColor 6%,transparent)}
+.bar{display:block;height:11px;border-radius:3px;background:var(--chart-1,#6787b2);transition:width 210ms ease-out}
+.ours .bar{background:var(--chart-2,#138475)}
+.ours{font-weight:650}
+p{margin:9px 0 0}
+#caption{margin-top:11px}
+.row[hidden]{display:none}
+@media(max-width:525px){
+nav{width:100%}button{flex:1}
+.row{grid-template-columns:125px minmax(33px,1fr) 55px 56px;gap:5px;font-size:12px}
+.axis{font-size:11px}.extra{display:none}header{gap:5px}small{width:100%}
+}
+@media(max-width:320px){.row{grid-template-columns:114px minmax(26px,1fr) 55px}.row span:last-child{display:none}}
+@media(prefers-reduced-motion:reduce){nav::before,.bar{transition:none}}
+</style>
+<main>
+<header>
+<nav aria-label="任务"><button type="button" aria-pressed="true">只定位</button><button type="button" aria-pressed="false">定位并保存</button><button type="button" aria-pressed="false">解码 Vec</button><button type="button" aria-pressed="false">通用树</button></nav>
+<small>Apple M4 · 100 MiB · 627,991 条记录</small>
+</header>
+<p id="caption" aria-live="polite"></p>
+<div class="row axis"><span>实现</span><span>速度<span class="extra"> · 越长越快</span></span><span>中位 ms</span><span>RSS MiB</span></div>
+<div id="rows"></div>
+<p id="note"></p>
+</main>
+<script>
+const edits=[
+  ["Shiori · 10 线程",10.740,4.80,38.907,5.44],
+  ["词法 + spanner",20.211,16.08,50.797,17.48],
+  ["memmem + spanner *",3.489,17.95,32.703,19.38],
+  ["C++ mmap + GCD *",3.956,108.03,28.456,108.06],
+  ["toml-spanner 整份",355.316,1029.56,337.597,828.66],
+  ["C++ toml++ 整份",821.347,975.56,862.259,975.73],
+  ["toml_edit 整份",2650.524,2960.31,3072.196,3305.91]
+];
+const fixed="* 两种固定排版搜索遇到多行字符串中的伪表头时，都错选了前一条记录。词法方案用 toml_parser 跳过字符串。";
+const pages=[
+  ["按记录序号和键查找 62 个值并生成补丁，计入文件读取，无预建索引。",edits,fixed],
+  ["从打开文件到 APFS 克隆、修改 852 字节和重命名，无 fsync。",edits.map(([label,,,ms,rss])=>[label,ms,rss]),"USB SSD 上 Shiori 三次中位数为 34.83–43.22 ms，保存延迟波动明显。"+fixed],
+  ["相同字段、借用字符串与有序连续 Vec，包含合并和释放。",[
+    ["Shiori · 1 线程",80.943,240.44],
+    ["toml-spanner · 1 线程",213.485,671.77],
+    ["Shiori · 4 线程",24.001,254.86],
+    ["toml-spanner · 4 线程",70.019,714.42],
+    ["Shiori · 10 线程",16.884,244.09],
+    ["toml-spanner · 10 线程",42.947,699.56],
+    ["toml-spanner 整份",335.475,828.41]],
+   "分块的 toml-spanner 由基准程序用 Rayon 并行调度。两边均从内存开始，目标块大小 256 KiB，全部字段都已与 Serde 对照。"],
+  ["首轮独立测试，完整解析并释放各库自己的通用文档树。",[
+    ["toml-spanner · 1 线程",292.070,828.42],["Shiori · 10 线程",378.255,822.98],
+    ["C++ toml++ · 1 线程",748.746,975.61],["Shiori · 1 线程",986.065,748.05]],
+   "各库的树布局和内存所有权不同。这个任务里 toml-spanner 最快。批量写入不需要构建文档树。"]
+];
+const buttons=[...document.querySelectorAll("button")];
+const rows=document.getElementById("rows");
+const number=new Intl.NumberFormat("en-US",{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
+for(let i=0;i<7;i++){
+  const row=document.createElement("div");
+  row.className="row";
+  row.innerHTML='<span></span><span class="track" aria-hidden="true"><i class="bar"></i></span><span></span><span></span>';
+  rows.append(row);
+}
+function show(index){
+  const [caption,entries,note]=pages[index];
+  const sorted=[...entries].sort((a,b)=>a[1]-b[1]);
+  buttons.forEach((b,i)=>b.setAttribute("aria-pressed",i===index));
+  document.querySelector("nav").style.setProperty("--i",index);
+  document.getElementById("caption").textContent=caption;
+  document.getElementById("note").textContent=note;
+  [...rows.children].forEach((row,i)=>{
+    row.hidden=i>=sorted.length;
+    if(row.hidden)return;
+    const [label,ms,rss]=sorted[i];
+    row.classList.toggle("ours",label.startsWith("Shiori"));
+    row.children[0].textContent=label;
+    row.querySelector(".bar").style.width=(sorted[0][1]/ms*100)+"%";
+    row.children[2].textContent=number.format(ms);
+    row.children[3].textContent=number.format(rss);
+  });
+}
+buttons.forEach((button,i)=>button.addEventListener("click",()=>show(i)));
+show(0);
+</script>
+</html>

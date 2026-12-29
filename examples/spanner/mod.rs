@@ -1,4 +1,5 @@
 //! Equivalent borrowed schema for toml-spanner's native derive.
+use rayon::prelude::*;
 use std::hint::black_box;
 use toml_spanner::{Arena, Context, Failed, FromToml, Item, Toml};
 
@@ -6,6 +7,11 @@ use toml_spanner::{Arena, Context, Failed, FromToml, Item, Toml};
 struct Document<'a> {
     title: &'a str,
     owner: Owner<'a>,
+    record: Vec<Record<'a>>,
+}
+
+#[derive(Toml)]
+struct Rows<'a> {
     record: Vec<Record<'a>>,
 }
 
@@ -39,7 +45,7 @@ impl<'de> FromToml<'de> for Timestamp {
 
 pub fn parse(input: &[u8], typed: bool) -> usize {
     let arena = Arena::new();
-    let mut doc = toml_spanner::parse(std::str::from_utf8(input).unwrap(), &arena).unwrap();
+    let mut doc = toml_spanner::parse(simdutf8::basic::from_utf8(input).unwrap(), &arena).unwrap();
     if typed {
         black_box(doc.to::<Document>().unwrap()).record.len()
     } else {
@@ -47,10 +53,67 @@ pub fn parse(input: &[u8], typed: bool) -> usize {
     }
 }
 
-pub fn verify(input: &[u8], reference: &super::VecDoc<'_>) {
+// This Rayon adapter assumes the generated fixtures have clean boundaries.
+// Keep every arena alive until the borrowed, ordered Vec is consumed.
+pub fn split(input: &[u8], block: usize, reference: Option<&super::VecDoc<'_>>) -> usize {
+    let marker = memchr::memmem::Finder::new(b"\n[[record]]\n");
+    assert!(block > 0);
+    // The padded fixture has a long comment suffix. Search each gap once
+    // and attach a headerless tail to the last populated block.
+    let mut cuts = vec![0];
+    let mut next = block;
+    while next < input.len() {
+        let Some(delta) = marker.find(&input[next - 1..]) else {
+            break;
+        };
+        let cut = next + delta;
+        cuts.push(cut);
+        next = (cut / block + 1) * block;
+    }
+    cuts.push(input.len());
+    let mut arenas: Vec<_> = (1..cuts.len()).map(|_| Arena::new()).collect();
+    let mut parts: Vec<_> = arenas
+        .par_iter_mut()
+        .enumerate()
+        .map(|(i, arena)| {
+            let text = simdutf8::basic::from_utf8(&input[cuts[i]..cuts[i + 1]]).unwrap();
+            let mut doc = toml_spanner::parse(text, arena).unwrap();
+            if i == 0 {
+                let first = doc.to::<Document>().unwrap();
+                (Some((first.title, first.owner)), first.record)
+            } else {
+                (None, doc.to::<Rows>().unwrap().record)
+            }
+        })
+        .collect();
+    let (title, owner) = parts[0].0.take().unwrap();
+    let mut record = Vec::with_capacity(parts.iter().map(|(_, rows)| rows.len()).sum());
+    for (_, mut rows) in parts {
+        record.append(&mut rows);
+    }
+    let actual = black_box(Document {
+        title,
+        owner,
+        record,
+    });
+    if let Some(expected) = reference {
+        compare(&actual, expected);
+    }
+    actual.record.len()
+}
+
+pub fn verify(input: &[u8], reference: &super::VecDoc<'_>, block: usize) {
     let arena = Arena::new();
-    let mut parsed = toml_spanner::parse(std::str::from_utf8(input).unwrap(), &arena).unwrap();
+    let mut parsed =
+        toml_spanner::parse(simdutf8::basic::from_utf8(input).unwrap(), &arena).unwrap();
     let actual = parsed.to::<Document>().unwrap();
+    compare(&actual, reference);
+    drop(actual);
+    drop(arena);
+    split(input, block, Some(reference));
+}
+
+fn compare(actual: &Document<'_>, reference: &super::VecDoc<'_>) {
     assert_eq!(actual.title, reference.title);
     assert_eq!(actual.owner.name, reference.owner.name);
     assert_eq!(

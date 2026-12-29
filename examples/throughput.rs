@@ -46,7 +46,7 @@ fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     let path = args
         .first()
-        .expect("FILE [chunks|vec|serde|whole|table|spanner|spanner-dom|verify] [threads] [iterations] [block KiB]");
+        .expect("FILE [chunks|vec|serde|whole|table|spanner|spanner-split|spanner-dom|verify] [threads] [iterations] [block KiB]");
     let mode = args.get(1).map(String::as_str).unwrap_or("chunks");
     let num = |i, default: usize| {
         args.get(i)
@@ -64,7 +64,7 @@ fn main() {
         .unwrap();
     if mode == "verify" {
         let reference: VecDoc = toml::from_slice(&bytes).unwrap();
-        spanner::verify(&bytes, &reference);
+        pool.install(|| spanner::verify(&bytes, &reference, kib * 1024));
         let (actual, stats) = pool
             .install(|| parser.parse_slice::<BatchDoc>(&bytes))
             .unwrap();
@@ -85,7 +85,7 @@ fn main() {
         assert_eq!(serde.owner, reference.owner);
         assert!(serde.record.iter().eq(&reference.record));
         println!(
-            "{} records match the full typed parse (chunks, vec, serde, toml-spanner), {:?}",
+            "{} records match the full typed parse (chunks, vec, serde, toml-spanner whole and split), {:?}",
             reference.record.len(),
             stats
         );
@@ -117,6 +117,7 @@ fn main() {
             "spanner" | "spanner-dom" => {
                 (spanner::parse(black_box(&bytes), mode == "spanner"), None)
             }
+            "spanner-split" => (spanner::split(black_box(&bytes), kib * 1024, None), None),
             "whole" => (
                 black_box(toml::from_slice::<VecDoc>(black_box(&bytes)).unwrap())
                     .record
