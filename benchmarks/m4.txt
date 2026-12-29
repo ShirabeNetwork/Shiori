@@ -1,0 +1,45 @@
+627991 records match the full typed parse (chunks, vec, serde), Stats { path: Direct, blocks: 399, general_blocks: 0 }
+814 records match the full typed parse (chunks, vec, serde), Stats { path: Direct, blocks: 399, general_blocks: 0 }
+Dense records, thread count
+chunks t=1 block=256KiB n=627991 bytes=104857600 rounds=11 median=78.034ms 1281.5MiB/s min=77.321ms max=80.183ms Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=181469184
+chunks t=2 block=256KiB n=627991 bytes=104857600 rounds=11 median=39.577ms 2526.7MiB/s min=39.456ms max=39.794ms Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=181108736
+chunks t=4 block=256KiB n=627991 bytes=104857600 rounds=11 median=20.328ms 4919.4MiB/s min=20.083ms max=21.783ms Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=183336960
+chunks t=6 block=256KiB n=627991 bytes=104857600 rounds=11 median=16.601ms 6023.7MiB/s min=16.204ms max=21.010ms Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=187531264
+chunks t=8 block=256KiB n=627991 bytes=104857600 rounds=11 median=14.026ms 7129.5MiB/s min=13.681ms max=14.672ms Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=190808064
+chunks t=10 block=256KiB n=627991 bytes=104857600 rounds=11 median=12.242ms 8168.4MiB/s min=11.668ms max=13.690ms Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=187875328
+Dense records, materialization and reference
+vec t=10 block=256KiB n=627991 bytes=104857600 rounds=11 median=13.614ms 7345.4MiB/s min=13.280ms max=15.046ms Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=255574016
+serde t=10 block=256KiB n=627991 bytes=104857600 rounds=7 median=186.132ms 537.3MiB/s min=168.633ms max=192.640ms Some(Stats { path: BlockParser, blocks: 399, general_blocks: 399 })
+peak_rss_bytes=296468480
+whole t=1 block=256KiB n=627991 bytes=104857600 rounds=5 median=1778.335ms 56.2MiB/s min=1366.842ms max=1817.267ms None
+peak_rss_bytes=2745974784
+Dense records, alternative target block sizes
+chunks t=10 block=16KiB n=627991 bytes=104857600 rounds=11 median=16.359ms 6112.8MiB/s min=15.230ms max=22.194ms Some(Stats { path: Direct, blocks: 6399, general_blocks: 0 })
+peak_rss_bytes=202522624
+chunks t=10 block=64KiB n=627991 bytes=104857600 rounds=11 median=20.895ms 4785.9MiB/s min=17.428ms max=29.142ms Some(Stats { path: Direct, blocks: 1599, general_blocks: 0 })
+peak_rss_bytes=209125376
+chunks t=10 block=128KiB n=627991 bytes=104857600 rounds=11 median=15.306ms 6533.6MiB/s min=12.701ms max=26.535ms Some(Stats { path: Direct, blocks: 799, general_blocks: 0 })
+peak_rss_bytes=236748800
+chunks t=10 block=512KiB n=627991 bytes=104857600 rounds=11 median=14.578ms 6859.7MiB/s min=12.299ms max=35.148ms Some(Stats { path: Direct, blocks: 199, general_blocks: 0 })
+peak_rss_bytes=196116480
+chunks t=10 block=1024KiB n=627991 bytes=104857600 rounds=11 median=17.067ms 5859.1MiB/s min=12.394ms max=22.346ms Some(Stats { path: Direct, blocks: 99, general_blocks: 0 })
+peak_rss_bytes=195608576
+chunks t=10 block=4096KiB n=627991 bytes=104857600 rounds=11 median=17.783ms 5623.3MiB/s min=15.135ms max=21.552ms Some(Stats { path: Direct, blocks: 24, general_blocks: 0 })
+peak_rss_bytes=204980224
+Comment-heavy file
+chunks t=10 block=256KiB n=814 bytes=104857600 rounds=11 median=16.060ms 6226.6MiB/s min=11.295ms max=23.120ms Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=107790336
+Synthetic layouts
+flat t=1 bytes=67108876 n=8388608 median=112.295ms Stats { path: Direct, blocks: 256, general_blocks: 0 }
+flat t=4 bytes=67108876 n=8388608 median=25.211ms Stats { path: Direct, blocks: 256, general_blocks: 0 }
+flat t=10 bytes=67108876 n=8388608 median=17.594ms Stats { path: Direct, blocks: 256, general_blocks: 0 }
+tables t=1 bytes=63589882 n=131072 median=165.998ms Stats { path: Tables, blocks: 242, general_blocks: 242 }
+tables t=4 bytes=63589882 n=131072 median=81.982ms Stats { path: Tables, blocks: 242, general_blocks: 242 }
+tables t=10 bytes=63589882 n=131072 median=67.088ms Stats { path: Tables, blocks: 242, general_blocks: 242 }

@@ -1,0 +1,142 @@
+100 MiB, parse from memory
+627991 records match the full typed parse (chunks, vec, serde, toml-spanner), Stats { path: Direct, blocks: 399, general_blocks: 0 }
+chunks t=1 block=256KiB n=627991 bytes=104857600 rounds=11 median=76.895ms 1300.5MiB/s min=75.760ms max=77.774ms cpu/wall=1.00 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=181157888
+chunks t=2 block=256KiB n=627991 bytes=104857600 rounds=11 median=39.573ms 2527.0MiB/s min=39.065ms max=39.744ms cpu/wall=1.99 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=181174272
+chunks t=4 block=256KiB n=627991 bytes=104857600 rounds=11 median=20.298ms 4926.6MiB/s min=20.060ms max=20.690ms cpu/wall=3.95 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=182403072
+chunks t=6 block=256KiB n=627991 bytes=104857600 rounds=11 median=16.042ms 6233.6MiB/s min=15.980ms max=16.345ms cpu/wall=5.94 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=184532992
+chunks t=8 block=256KiB n=627991 bytes=104857600 rounds=11 median=13.589ms 7359.1MiB/s min=13.419ms max=14.795ms cpu/wall=7.86 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=184631296
+chunks t=10 block=256KiB n=627991 bytes=104857600 rounds=11 median=11.954ms 8365.5MiB/s min=11.569ms max=12.168ms cpu/wall=9.42 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=184795136
+vec t=1 block=256KiB n=627991 bytes=104857600 rounds=11 median=78.643ms 1271.6MiB/s min=78.122ms max=81.017ms cpu/wall=1.00 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=251510784
+vec t=10 block=256KiB n=627991 bytes=104857600 rounds=11 median=13.925ms 7181.5MiB/s min=13.382ms max=15.661ms cpu/wall=8.30 Some(Stats { path: Direct, blocks: 399, general_blocks: 0 })
+peak_rss_bytes=258195456
+serde t=10 block=256KiB n=627991 bytes=104857600 rounds=7 median=160.726ms 622.2MiB/s min=157.992ms max=163.321ms cpu/wall=9.17 Some(Stats { path: BlockParser, blocks: 399, general_blocks: 399 })
+peak_rss_bytes=289079296
+whole t=1 block=256KiB n=627991 bytes=104857600 rounds=5 median=1358.525ms 73.6MiB/s min=1063.022ms max=1431.420ms cpu/wall=0.86 None
+peak_rss_bytes=2682126336
+spanner t=1 block=256KiB n=627991 bytes=104857600 rounds=5 median=314.954ms 317.5MiB/s min=310.975ms max=318.939ms cpu/wall=1.00 None
+peak_rss_bytes=868679680
+table t=10 block=256KiB n=627991 bytes=104857600 rounds=7 median=378.255ms 264.4MiB/s min=337.362ms max=418.425ms cpu/wall=4.48 Some(Stats { path: BlockParser, blocks: 399, general_blocks: 399 })
+peak_rss_bytes=862961664
+table t=1 block=256KiB n=627991 bytes=104857600 rounds=7 median=986.065ms 101.4MiB/s min=984.964ms max=1043.299ms cpu/wall=1.00 Some(Stats { path: BlockParser, blocks: 399, general_blocks: 399 })
+peak_rss_bytes=784384000
+spanner-dom t=1 block=256KiB n=627991 bytes=104857600 rounds=5 median=292.070ms 342.4MiB/s min=291.592ms max=305.221ms cpu/wall=1.00 None
+peak_rss_bytes=868663296
+toml++ t=1 n=627991 bytes=104857600 rounds=5 median=748.746ms cpu/wall=1.00
+peak_rss_bytes=1023000576
+
+100 MiB, file editing
+62 edits, 852 replacement bytes
+Known offsets, clone if supported
+auto t=1 n=62 bytes=104857600 rounds=11 median=65.949ms cpu/wall=0.14 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2293760
+auto t=2 n=62 bytes=104857600 rounds=11 median=55.683ms cpu/wall=0.12 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2244608
+auto t=4 n=62 bytes=104857600 rounds=11 median=36.185ms cpu/wall=0.20 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2310144
+auto t=6 n=62 bytes=104857600 rounds=11 median=40.784ms cpu/wall=0.17 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2441216
+auto t=8 n=62 bytes=104857600 rounds=11 median=35.808ms cpu/wall=0.21 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2473984
+auto t=10 n=62 bytes=104857600 rounds=11 median=33.302ms cpu/wall=0.30 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2637824
+clone t=1 n=62 bytes=104857600 rounds=11 median=75.432ms cpu/wall=0.08
+peak_rss_bytes=1474560
+Known offsets, materialize whole file
+full t=1 n=62 bytes=104857600 rounds=5 median=2465.694ms cpu/wall=0.01 written=104857600 cloned=false tasks=200 block=512KiB
+peak_rss_bytes=2654208
+full t=2 n=62 bytes=104857600 rounds=5 median=2104.014ms cpu/wall=0.02 written=104857600 cloned=false tasks=200 block=512KiB
+peak_rss_bytes=3751936
+full t=4 n=62 bytes=104857600 rounds=5 median=2373.226ms cpu/wall=0.02 written=104857600 cloned=false tasks=200 block=512KiB
+peak_rss_bytes=4292608
+full t=6 n=62 bytes=104857600 rounds=5 median=2034.056ms cpu/wall=0.02 written=104857600 cloned=false tasks=200 block=512KiB
+peak_rss_bytes=5963776
+full t=8 n=62 bytes=104857600 rounds=5 median=1965.356ms cpu/wall=0.03 written=104857600 cloned=false tasks=200 block=512KiB
+peak_rss_bytes=7585792
+full t=10 n=62 bytes=104857600 rounds=5 median=1869.045ms cpu/wall=0.04 written=104857600 cloned=false tasks=200 block=512KiB
+peak_rss_bytes=9256960
+mmap t=1 n=62 bytes=104857600 rounds=5 median=1712.505ms cpu/wall=0.02
+peak_rss_bytes=106332160
+Find record names and materialize whole file
+scan t=4 n=62 bytes=104857600 rounds=5 median=2087.675ms cpu/wall=0.10 written=104857600 cloned=false tasks=200 block=512KiB
+peak_rss_bytes=4800512
+spanner-edit t=1 n=62 bytes=104857600 rounds=5 median=2417.897ms cpu/wall=0.14 written=104857600 cloned=false tasks=1 block=512KiB
+peak_rss_bytes=868286464
+toml-edit t=1 n=62 bytes=104857600 rounds=3 median=5294.487ms cpu/wall=0.45 written=104857600 cloned=false tasks=1 block=512KiB
+peak_rss_bytes=2664759296
+Find record names and use automatic clone
+scan-auto t=4 n=62 bytes=104857600 rounds=7 median=207.848ms cpu/wall=0.92 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2392064
+
+Second clone run, including the parallel GCD baseline
+100 MiB, file editing
+62 edits, 852 replacement bytes
+Known offsets, clone if supported
+auto t=1 n=62 bytes=104857600 rounds=11 median=81.575ms cpu/wall=0.08 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2228224
+auto t=2 n=62 bytes=104857600 rounds=11 median=63.689ms cpu/wall=0.08 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2179072
+auto t=4 n=62 bytes=104857600 rounds=11 median=35.767ms cpu/wall=0.17 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2310144
+auto t=6 n=62 bytes=104857600 rounds=11 median=24.646ms cpu/wall=0.29 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2392064
+auto t=8 n=62 bytes=104857600 rounds=11 median=27.859ms cpu/wall=0.25 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2473984
+auto t=10 n=62 bytes=104857600 rounds=11 median=25.399ms cpu/wall=0.32 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2588672
+clone t=1 n=62 bytes=104857600 rounds=11 median=56.038ms cpu/wall=0.12
+peak_rss_bytes=1474560
+clone-gcd t=auto n=62 bytes=104857600 rounds=11 median=29.321ms cpu/wall=0.23
+peak_rss_bytes=1736704
+
+Change every name, sequential streaming
+dense t=1 n=627991 bytes=104857600 rounds=5 median=2267.168ms cpu/wall=0.12 written=104857600 cloned=false tasks=1 block=512KiB
+peak_rss_bytes=2441216
+
+100 MiB, file editing
+62 edits, 852 replacement bytes
+Build index once, measure lookups, then save with a warm index
+names entries=627991 build=224.902ms hot_lookup=21.20ns
+names t=4 n=62 bytes=104857600 rounds=11 median=40.664ms cpu/wall=0.15 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=19283968
+lines entries=62 build=199.485ms hot_lookup=6.74ns
+lines t=4 n=62 bytes=104857600 rounds=11 median=35.099ms cpu/wall=0.21 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2555904
+names entries=627991 build=203.656ms hot_lookup=20.94ns
+names t=4 n=62 bytes=104857600 rounds=11 median=31.019ms cpu/wall=0.25 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=19267584
+lines entries=62 build=188.215ms hot_lookup=6.23ns
+lines t=4 n=62 bytes=104857600 rounds=11 median=32.794ms cpu/wall=0.20 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2539520
+names entries=627991 build=200.632ms hot_lookup=20.83ns
+names t=4 n=62 bytes=104857600 rounds=11 median=34.931ms cpu/wall=0.21 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=19349504
+lines entries=62 build=192.016ms hot_lookup=6.23ns
+lines t=4 n=62 bytes=104857600 rounds=11 median=29.833ms cpu/wall=0.21 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2506752
+names entries=627991 build=202.333ms hot_lookup=21.01ns
+names t=4 n=62 bytes=104857600 rounds=11 median=35.921ms cpu/wall=0.18 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=19283968
+lines entries=62 build=192.580ms hot_lookup=6.23ns
+lines t=4 n=62 bytes=104857600 rounds=11 median=31.852ms cpu/wall=0.22 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2490368
+names entries=627991 build=201.958ms hot_lookup=21.00ns
+names t=4 n=62 bytes=104857600 rounds=11 median=34.575ms cpu/wall=0.22 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=19251200
+lines entries=62 build=196.463ms hot_lookup=6.90ns
+lines t=4 n=62 bytes=104857600 rounds=11 median=37.129ms cpu/wall=0.22 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2572288
+
+Scan and stream after adding assignment line numbers
+scan-auto t=4 n=62 bytes=104857600 rounds=7 median=208.210ms cpu/wall=0.95 written=852 cloned=true tasks=62 block=512KiB
+peak_rss_bytes=2670592
+scan t=4 n=62 bytes=104857600 rounds=5 median=2507.862ms cpu/wall=0.10 written=104857600 cloned=false tasks=200 block=512KiB
+peak_rss_bytes=4833280
+dense t=1 n=627991 bytes=104857600 rounds=5 median=2472.993ms cpu/wall=0.12 written=104857600 cloned=false tasks=1 block=512KiB
+peak_rss_bytes=2703360

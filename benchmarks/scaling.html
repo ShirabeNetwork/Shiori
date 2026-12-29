@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shiori 多核扩展性 · Apple M4</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,#242931);font:13px/1.5 var(--font-sans,system-ui);font-variant-numeric:tabular-nums}
+main{max-width:840px;margin:auto}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+small,p,.axis{color:var(--muted-foreground,#606973);font-size:12px}
+nav{display:flex;background:var(--secondary,#edf0f2);position:relative;border-radius:8px;padding:3px}
+nav::before{content:"";position:absolute;inset:3px auto 3px 3px;border-radius:6px;box-shadow:0 1px 3px #0001;background:var(--card,#fff);width:calc((100% - 6px)/3);transform:translateX(calc(var(--i,0) * 100%));transition:transform 170ms ease-out}
+button{color:inherit;position:relative;cursor:pointer;text-align:center;border:0;border-radius:6px;background:none;padding:5px 0;font:inherit;width:85px}
+button[aria-pressed=true]{font-weight:600}
+button:focus-visible{outline:2px solid var(--ring,#3565a4)}
+.row{display:grid;grid-template-columns:40px minmax(100px,1fr) 80px 72px;gap:16px;align-items:center;text-align:right;height:32px}
+.row>*:first-child{text-align:left}
+.axis{border-bottom:1px solid var(--border,#dee2e6);margin:7px 0 4px}
+.axis span:nth-child(2){text-align:left}
+.rail{display:flex;align-items:center;gap:8px}
+.track{flex:1;background:color-mix(in srgb,currentColor 6%,transparent);border-radius:3px}
+.fill{display:block;height:12px;border-radius:3px;background:var(--chart-2,#138475);transition:width 210ms ease-out}
+.factor{width:3.3em}
+p{margin:10px 0 0}
+@media(max-width:500px){
+.row{grid-template-columns:28px minmax(80px,1fr) 60px 58px;gap:7px;font-size:12px}
+.axis{font-size:11px}.rail{gap:4px}small{width:100%}nav{width:100%}button{flex:1}}
+@media(prefers-reduced-motion:reduce){nav::before,.fill{transition:none}}
+</style>
+<main>
+<header>
+<nav aria-label="测试项目"><button type="button" aria-pressed="true">分块解码</button><button type="button" aria-pressed="false">差分保存</button><button type="button" aria-pressed="false">完整重写</button></nav>
+<small>Apple M4 · 100 MiB · 627,991 条记录</small>
+</header>
+<div class="row axis"><span>线程</span><span>相对单线程加速比</span><span>耗时 ms</span><span>平均核数</span></div>
+<div id="rows"></div>
+<p aria-live="polite" id="note"></p>
+</main>
+<script>
+const data=[
+  [[76.895,39.573,20.298,16.042,13.589,11.954],[1,1.99,3.95,5.94,7.86,9.42],
+   "固定结构分块输出，计入 UTF-8 校验和结果释放，排除读盘。平均核数取中位耗时那一轮的进程 CPU 时间除以墙钟时间。"],
+  [[81.575,63.689,35.767,24.646,27.859,25.399],[.08,.08,.17,.29,.25,.32],
+   "已知偏移，APFS 克隆后修改 62 处，共 852 字节。图中为第二轮，C++ GCD 同轮为 29.32 ms。第一轮 Shiori 10 线程为 33.30 ms。"],
+  [[2465.694,2104.014,2373.226,2034.056,1965.356,1869.045],[.01,.02,.02,.02,.03,.04],
+   "相同补丁，关闭克隆并写出全部 100 MiB。USB SSD 上大部分时间在等待 I/O。C++ 单线程 mmap + writev 为 1712.51 ms。"]
+];
+const rows=document.getElementById("rows");
+const buttons=[...document.querySelectorAll("button")];
+for(const n of [1,2,4,6,8,10]){
+  const row=document.createElement("div");
+  row.className="row";
+  row.innerHTML='<span>'+n+'</span><span class="rail"><span class="track"><i class="fill"></i></span><span class="factor"></span></span><span></span><span></span>';
+  rows.append(row);
+}
+function show(index){
+  const [ms,cpu,note]=data[index];
+  const max=Math.max(...ms.map(x=>ms[0]/x));
+  buttons.forEach((b,i)=>b.setAttribute("aria-pressed",i===index));
+  document.querySelector("nav").style.setProperty("--i",index);
+  [...rows.children].forEach((row,i)=>{
+    const ratio=ms[0]/ms[i];
+    row.querySelector(".fill").style.width=(ratio/max*100)+"%";
+    row.querySelector(".factor").textContent=ratio.toFixed(2)+"×";
+    row.children[2].textContent=ms[i].toLocaleString("en-US",{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
+    row.children[3].textContent=cpu[i].toFixed(2);
+  });
+  document.getElementById("note").textContent=note;
+}
+buttons.forEach((b,i)=>b.addEventListener("click",()=>show(i)));
+show(0);
+</script>
+</html>

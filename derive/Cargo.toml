@@ -1,0 +1,15 @@
+[package]
+name = "par-toml-derive"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license-file = "../LICENSE"
+repository = "https://github.com/ShirabeNetwork/Shiori"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"

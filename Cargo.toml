@@ -1,0 +1,31 @@
+[workspace]
+members = ["derive", "edit"]
+resolver = "3"
+
+[package]
+name = "par-toml"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license-file = "LICENSE"
+repository = "https://github.com/ShirabeNetwork/Shiori"
+description = "Parallel typed decoding of large TOML documents"
+
+[dependencies]
+memchr = "2.8"
+par-toml-derive = { path = "derive" }
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+simdutf8 = "0.1.5"
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+
+[dev-dependencies]
+shiori-edit = { path = "edit" }
+tempfile = "3.27"
+cpu-time = "1"
+toml-spanner = { version = "1.0.3", features = ["derive"] }
+toml_edit = "0.25"
+toml-test-data = "2.14.1"
+
+[profile.release]
+debug = 1

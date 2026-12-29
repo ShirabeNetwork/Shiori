@@ -1,0 +1,118 @@
+# Shiori
+
+面向大型 TOML 的 Rust 工作区。解析和编辑可以独立使用，全部在 CPU 上运行。工作区三个 crate 均禁止本地 unsafe 代码。
+
+| 使用场景 | 入口 | 输入和内存 |
+| --- | --- | --- |
+| 只改几处文本或导出一段 | [`shiori-edit`](https://github.com/ShirabeNetwork/Shiori/blob/main/edit/README.md) 的 `Editor` 与 `Plan` | 文件按需读取，保存补丁和有限的工作缓冲区 |
+| 反复查找记录或按行修改 | `Editor::index`、`index_lines` | 只为选中的键或行保留字节范围 |
+| 几乎每条都要改 | `Editor::rewrite_to` | 顺序流式输出，只缓存当前替换和固定大小的窗口 |
+| 读取强类型数据 | `par-toml` 和 `par-toml-derive` | 从内存中的 `&[u8]` 或 `&str` 并行解码到 Rust 结构 |
+| 显式请求动态文档树 | `par_toml::Table` 或 `Value` | 构造完整的通用结果，需预留相应内存 |
+
+## 直接修改文件
+
+```rust
+use shiori_edit::{Editor, SaveOptions, quote};
+let dir = tempfile::tempdir()?;
+let source = dir.path().join("input.toml");
+std::fs::write(&source, "[[node]]\nname = 'old' # keep\n")?;
+let mut ed = Editor::open(&source)?;
+let index = ed.index(|h, k| h == "[[node]]" && k == "name")?;
+let first = index.get("[[node]]", "name", 0).unwrap();
+assert_eq!(first.line, 2);
+ed.replace(first.value.clone(), quote("new"))?;
+let plan = ed.plan()?;
+plan.save(&source, SaveOptions::default())?;
+assert_eq!(std::fs::read_to_string(source)?, "[[node]]\nname = \"new\" # keep\n");
+# Ok::<(), std::io::Error>(())
+```
+
+同一键只查一次时用 `find` 即可。已知字节范围可直接提交补丁。编辑路径无需构造对象树，保留未修改内容的空白、注释和转义。默认尝试文件系统写时复制，线程池按位置并行写入变动区间，最后原子替换。变长修改会移动部分或全部后缀。词法索引按原文拼写定位，不检查完整的 TOML 语义。参见[流式编辑、切片和保存边界](https://github.com/ShirabeNetwork/Shiori/blob/main/edit/README.md)。
+
+## 从字节直接解码
+
+```rust
+use par_toml::{Chunks, Parser, TomlDecode, TomlRow};
+use serde::Deserialize;
+
+#[derive(Deserialize, TomlRow)]
+struct Route<'a> {
+    domain: &'a str,
+    priority: u16,
+}
+
+#[derive(Deserialize, TomlDecode)]
+struct Config<'a> {
+    version: u32,
+    #[serde(borrow)]
+    #[parallel(rows)]
+    routes: Chunks<Route<'a>>,
+}
+
+let bytes = b"version = 1\n[[routes]]\ndomain = 'example.org'\npriority = 10\n";
+let (config, stats) = Parser::default().parse_slice::<Config>(bytes)?;
+assert_eq!(config.version, 1);
+let row = config.routes.iter().next().unwrap();
+assert_eq!((row.domain, row.priority), ("example.org", 10));
+assert_eq!(stats.general_blocks, 0);
+# Ok::<(), par_toml::Error>(())
+```
+
+可以把 `Chunks<Route<'a>>` 换成 `Vec<Route<'a>>`。前者保留各块的分配，按原文顺序迭代，后者会在返回前合并成一段连续内存。无转义字符串可以借用原文。需要解码转义时用 `String`。
+
+只需要结果时用 `par_toml::from_str::<Config>(text)` 或 `par_toml::from_slice::<Config>(bytes)`。没有固定结构时可用 `par_toml::Table` 或 `par_toml::Value`，由通用 TOML 语法解析各块。自定义线程数时用 `rayon::ThreadPoolBuilder` 建立可复用的线程池，在 `pool.install` 中调用解析器。库不会改全局线程池。
+
+## 选择一个主要字段
+
+| 字段属性 | 适用结构 | 快速路径 |
+| --- | --- | --- |
+| `#[parallel(rows)]` | `Vec<T>` 或 `Chunks<T>`，元素派生 `TomlRow` | 末尾连续的顶层 `[[routes]]`，字段直接写进结构体 |
+| `#[parallel(serde_rows)]` | 同上，元素只需 `Deserialize + Send` | 每块用完整 TOML 语法，可带 `[routes.options]` 子表 |
+| `#[parallel(array)]` | `Vec<T>` 或 `Chunks<T>` | 末尾的根级数组，可单行或多行，按逗号分块 |
+| `#[parallel(tables)]` | `BTreeMap<String, T>` | 末尾的 `[group.name]` 子表，按子键合并，碰撞时回退 |
+
+首版每个根结构指定一个大字段。其前的元数据用 Serde 解码，探测窗口为 1 MiB。表头以行首、裸键和标准括号拼写匹配。其他布局、多个根键交错、超长跨块值等可能回到整份 `toml::from_slice` 或 `toml::from_str`，耗时和峰值内存会相应增加。没有对任意 100 MiB 输入作延迟保证。
+
+`TomlRow` 支持具名字段、裸键、`rename`、`default`、`borrow`、`Option`、布尔、常用整数、浮点、`&str`、`String`、本地日期、定长数组和 `Vec`。常见的 `key = value` 按声明顺序直接匹配，字段乱序时使用静态分派。转义、非常规数值、嵌套表或其他语法交给块内的通用解析器。需要自定义 Serde 行为时选 `serde_rows`。由于边界失败可能触发重试，自定义反序列化逻辑应避免外部副作用。
+
+## 同步和边界
+
+- 每个任务按自己的编号计算左右两个候选切点。相邻任务重复一次有界查找，得到同一个切点。常规路径只在最后收集一次有序结果，无全文件结构索引、逐行任务、逐行锁或原子计数。Rayon 内部仍有任务调度与合并同步。
+- 目标块大小默认为 256 KiB，小于两个目标块时直接在当前线程执行。可用 `Parser::default().block_bytes(n)` 调节。字节入口在块内使用 simdutf8 验证，边界搜索使用 memchr。
+- 候选表头必须有完整的前缀和完整的块。每个数据块只允许同一个顶层表数组，前缀不能已定义同名键。纯注释块也检查控制字符。普通表禁止跨块重开父表，有重叠子树就交由整份解析器处理。
+- 数组切点保留前一个元素的逗号。每块独立检查元素与分隔符。带注释的数组体交给通用解析器。多行字符串中的伪表头、字符串内部的逗号都可能造成局部失败，此时会丢弃相邻块的推测结果再合并解析。全文件最多八次局部重试。
+- `Stats.path` 标记 `Direct`、`BlockParser`、`Tables` 或 `Reference`。`blocks` 和 `general_blocks` 表示最终采用的分块数与其中走通用语法的块数。整份回退保留原始错误位置。
+
+## 实测摘要
+
+在 Apple M4 上读取 [SampleTestFiles 的 100 MiB 样本](https://www.sampletestfiles.com/sample-files/toml/100mb/) 的密集版本。627,991 条表数组记录的字段顺序稳定，适合按已知结构直接解码。
+
+- 分块强类型解码由单线程 76.90 ms 降到 10 线程 11.95 ms，提速 6.43 倍。输出连续 `Vec` 时为 13.93 ms。单线程 `toml-spanner` 原生派生解码为 314.95 ms。
+- 完整通用树的成本较高，10 线程用时 378.26 ms。同一份文件的单线程 `toml-spanner` 树为 292.07 ms，C++ `toml++` 树为 748.75 ms。
+- 已知范围时，APFS 克隆后修改 62 处仅显式写入 852 字节。10 线程两次测试的中位数为 33.30 和 25.40 ms。强制完整输出时，单线程 C++ `mmap + writev` 在本机更快。
+- 用 `rewrite_to` 改写全部 627,991 个名字，含读取和完整文件输出共 2.47 秒，进程峰值 RSS 为 2.58 MiB。
+
+[基准方法、线程扩展、内存和跨语言对照](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md) · [原始测量](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/m4-compare.txt) · [交互图表](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/scaling.html)
+
+## 测试和复现
+
+```sh
+cargo test --locked --workspace --release
+cargo clippy --locked --workspace --all-targets -- -D warnings
+```
+
+测试通过 `toml-test-data` 加载 [toml-test](https://github.com/toml-lang/toml-test) 的 TOML 1.1 测试集。218 份合法文档对照 `toml` 的 Serde 解析结果。494 份非法文档对照错误消息和字节范围。另把 280 个原始字符串值嵌入强类型行，覆盖复杂转义和不同的分块边界。编辑器检查合法文件的 696 个值、起始行和原文保留，非法文件测试原样读出和校验失败时保留旧目标。
+
+运行基准需要额外生成两个样本。样本和第三方 C++ 头文件不随仓库分发。构建和测试都不执行下列脚本。
+
+```sh
+./fixtures/generate.sh
+./benchmarks/compare.sh
+```
+
+生成器需要 Node 24 和 curl，跨语言基准另需 Python 3 和 C++20 编译器。脚本会下载并执行第三方生成器和编译第三方头文件。详见[复现说明](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md)。
+
+## 许可
+
+Copyright (c) 2026 ShirabeNetwork。采用 [MIT + No Capture 1.1](https://github.com/ShirabeNetwork/Shiori/blob/main/LICENSE)，标识为 `LicenseRef-MITNC-1.1`。这是 [the-shop/mitnc](https://github.com/the-shop/mitnc/tree/v1.1) 发布的源码可用许可证，包含额外使用限制。
