@@ -179,8 +179,8 @@ impl Editor {
     }
 }
 
-const WINDOW: usize = 128 * 1024;
-const MAX_NAME: u64 = 64 * 1024;
+pub(crate) const WINDOW: usize = 128 * 1024;
+pub(crate) const MAX_NAME: u64 = 64 * 1024;
 // A second independent forward cursor retains the bytes between edits.
 // Adjacent tiny changes share a read. Large discarded values are skipped.
 struct CopyWindow<'a> {
