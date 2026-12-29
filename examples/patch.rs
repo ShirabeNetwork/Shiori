@@ -112,7 +112,20 @@ fn shiori(
 ) -> SaveStats {
     let mut ed = Editor::open(input).unwrap();
     match mode {
-        "scan" | "scan-auto" => {
+        "batch" | "batch-plan" => {
+            let count = ed
+                .batch(|b| {
+                    for patch in patches {
+                        b.section("record")
+                            .at(patch.row)
+                            .key("name")
+                            .value::<String>(&patch.text[1..patch.text.len() - 1]);
+                    }
+                })
+                .unwrap();
+            assert_eq!(count, patches.len());
+        }
+        "scan" | "scan-auto" | "scan-plan" => {
             let mut row = 0;
             let mut next = 0;
             let n = ed
@@ -145,12 +158,29 @@ fn shiori(
         }
         _ => panic!("unknown mode {mode}"),
     }
+    let plan = ed.plan().unwrap();
+    if matches!(mode, "batch-plan" | "scan-plan") {
+        let spans = plan.segments().filter_map(|(range, segment)| {
+            matches!(segment, shiori_edit::Segment::Text(_)).then_some(range)
+        });
+        assert!(
+            spans.eq(patches
+                .iter()
+                .map(|p| p.span.start as u64..p.span.end as u64))
+        );
+        return SaveStats {
+            output_bytes: plan.len(),
+            written_bytes: 0,
+            cloned: false,
+            tasks: 0,
+        };
+    }
     let opts = SaveOptions {
         block_bytes,
-        clone_unchanged: matches!(mode, "auto" | "scan-auto" | "names" | "lines"),
+        clone_unchanged: matches!(mode, "auto" | "scan-auto" | "batch" | "names" | "lines"),
         sync_file: false,
     };
-    ed.plan().unwrap().save(dest, opts).unwrap()
+    plan.save(dest, opts).unwrap()
 }
 
 // Parse the whole document for its spans, then output slices directly from

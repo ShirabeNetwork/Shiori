@@ -1,9 +1,11 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
+mod batch;
 mod index;
 mod output;
 mod scan;
 
+pub use batch::{Batch, BatchValue, Date, Datetime, Document, Key, Section};
 pub use index::{Location, ValueIndex};
 pub use output::{SaveOptions, SaveStats};
 pub use scan::{Assignment, quote};

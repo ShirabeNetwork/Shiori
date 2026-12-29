@@ -4,11 +4,31 @@
 
 | 使用场景 | 入口 | 输入和内存 |
 | --- | --- | --- |
+| 批量写入逻辑路径 | `Document::batch_write` 或 `Batch::set` | 只为本批目标建立路径索引，同一表数组的稀疏修改可并行定位 |
 | 只改几处文本或导出一段 | [`shiori-edit`](https://github.com/ShirabeNetwork/Shiori/blob/main/edit/README.md) 的 `Editor` 与 `Plan` | 文件按需读取，保存补丁和有限的工作缓冲区 |
 | 反复查找记录或按行修改 | `Editor::index`、`index_lines` | 只为选中的键或行保留字节范围 |
 | 几乎每条都要改 | `Editor::rewrite_to` | 顺序流式输出，只缓存当前替换和固定大小的窗口 |
 | 读取强类型数据 | `par-toml` 和 `par-toml-derive` | 从内存中的 `&[u8]` 或 `&str` 并行解码到 Rust 结构 |
 | 显式请求动态文档树 | `par_toml::Table` 或 `Value` | 构造完整的通用结果，需预留相应内存 |
+
+## 一批逻辑路径，一次提交
+
+```rust
+use shiori_edit::{Date, Document};
+
+let dir = tempfile::tempdir()?;
+let mut document = Document::create(dir.path().join("dates.toml"))?;
+let stats = document.batch_write(|b| {
+    b.section("a").section("b").key("c").value::<Date>("1970-1-1");
+    b.section("1").section("2").key("3").value::<Date>("1970-1-1");
+})?;
+assert!(stats.written_bytes > 0);
+# Ok::<(), std::io::Error>(())
+```
+
+已有文件用 `Document::open(path)`。`create` 仅创建空文件，路径存在时失败。闭包构造写命令，错误由最外层调用返回。示例写入两个 TOML 本地日期 `1970-01-01`。输入可以省略月和日的前导零，日历无效则整批失败。`Datetime` 接受 TOML 标准日期时间文本。`String` 接受 `&str` 并自动转义。布尔、整数和 `f64` 直接接受对应的 Rust 值。
+
+同一批使用原始坐标。已有表数组可用 `b.section("record").at(42).key("name").value::<String>("new")`。命令式写法是 `b.set::<Date>(&["a","b","c"], "1970-1-1")`。更多示例见[写入 API 与批内依赖](https://github.com/ShirabeNetwork/Shiori/blob/main/edit/README.md)。
 
 ## 直接修改文件
 

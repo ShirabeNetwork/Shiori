@@ -2,7 +2,57 @@
 
 用字节范围读取、切片和修改大文件。输入是可定位的普通文件。编辑器保留原文件句柄、修改清单以及固定大小的读写缓冲区。它不映射整个文件，也不依赖 Serde 或文档对象树。可单独使用这个 crate。
 
-## 按 TOML 键修改
+## 一批逻辑路径，一次提交
+
+```rust
+use shiori_edit::{Date, Document};
+
+let dir = tempfile::tempdir()?;
+let mut document = Document::create(dir.path().join("dates.toml"))?;
+let stats = document.batch_write(|b| {
+    b.section("a").section("b").key("c").value::<Date>("1970-1-1");
+    b.section("1").section("2").key("3").value::<Date>("1970-1-1");
+})?;
+assert!(stats.written_bytes > 0);
+# Ok::<(), std::io::Error>(())
+```
+
+已有文件用 `Document::open(path)`。`create` 仅创建空文件，路径存在时失败。闭包构造写命令，错误由最外层调用返回。示例写入两个 TOML 本地日期 `1970-01-01`。输入可以省略月和日的前导零，日历无效则整批失败。`Datetime` 接受 TOML 标准日期时间文本。`String` 接受 `&str` 并自动转义。布尔、整数和 `f64` 直接接受对应的 Rust 值。
+
+路径每段是一个逻辑键。`section("a.b")` 指一个含点的名字，`section("a").section("b")` 表示两级路径。定位会解码键名并识别普通表、点号键和内联表。已有键只替换值的记号，包括定界符。值中的内部注释属于被替换范围。新增键跟随原文所在的表或内联表，缺失的普通表可自动创建。以原文件前 4096 字节中首次换行为新增行选择 CRLF 或 LF，未检测到时用 LF。
+
+### 命令式写法与依赖
+
+```rust
+use shiori_edit::{Batch, Date, Editor};
+let dir = tempfile::tempdir()?;
+let path = dir.path().join("records.toml");
+std::fs::write(&path, "[[record]]\nname='A'\n[[record]]\nname='B'\n")?;
+
+let mut changes = Batch::new();
+changes.set::<Date>(&["meta", "date"], "1970-1-1");
+changes.section("record").at(1).key("name").value::<String>("C");
+let mut editor = Editor::open(&path)?;
+editor.stage(changes)?;
+let plan = editor.plan()?;
+let mut preview = vec![];
+plan.write_to(&mut preview)?;
+assert!(std::str::from_utf8(&preview)?.contains("name='C'"));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+- 可以在不同线程独立构造 `Batch`，用 `extend` 按选定顺序合并。`Document::apply(batch)` 与 `batch_write` 使用同一个规划器。要预览或另存时，使用 `Editor::stage(batch)` 或 `Editor::batch(|b| …)`，再取 `plan()`。
+- 一批命令都相对于提交前的原文定位。重复目标、把同一路径同时当值和表、漏写表数组序号或指定不存在的行都会返回错误。先前提交的补丁不会改变本批的查找坐标。需要依据上次写入的结果计算新值时，先提交再重新读取。
+- 新增到同一位置的键按命令顺序合并。同一缺失表只生成一次表头。需要在同一位置插入的高层命令放到同一批。低层原始字节补丁仍可用 `replace`、`insert`、`splice`。
+- `section("record").at(1)` 指第二个 `[[record]]`，缺少某个键不会改变计数。嵌套表数组的序号相对于当前父元素。`at` 不适用于 `record = [{...}]` 形式的内联数组。批量接口按需进入内联表，最多下降 64 层。
+- 原值不超过 4 KiB 时，规划器比较选中标量的语义，尽量保留等价的引号、日期和数字拼写。例如写入整数 16 会保留原来的 `0x10`。所有命中都无变化时不替换文件。更长的值直接用新的文字替换，避免为了比较而读入巨大字符串。
+- 批量编辑假设源文件符合 TOML 语法。它检查路径冲突与词法结构，不提供全文件的语义验证。需要先校验输出再发布时用 `Editor::batch` 搭配 `Plan::save_checked`。
+
+### 并行定位
+
+针对单一顶层表数组的稀疏操作，输入达到 1 MiB 时尝试按约 512 KiB 分块。每个任务独立寻找两端的表头并扫描完整语法单元。每块只保留记录数和每 64 条记录的位置。每轮最多 256 块，按块计算序号前缀后只重读目标所在的短区间。多行值中的伪切点、嵌套表数组和混合布局会回退到有序扫描。定位完成后，各个输出区间可以独立写入，最后统一发布。
+
+## 按原文拼写修改
 
 ```rust
 use shiori_edit::{Editor, SaveOptions, quote};

@@ -10,7 +10,7 @@ main{max-width:840px;margin:auto}
 header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 small,p,.axis{color:var(--muted-foreground,#606973);font-size:12px}
 nav{display:flex;background:var(--secondary,#edf0f2);position:relative;border-radius:8px;padding:3px}
-nav::before{content:"";position:absolute;inset:3px auto 3px 3px;border-radius:6px;box-shadow:0 1px 3px #0001;background:var(--card,#fff);width:calc((100% - 6px)/3);transform:translateX(calc(var(--i,0) * 100%));transition:transform 170ms ease-out}
+nav::before{content:"";position:absolute;inset:3px auto 3px 3px;border-radius:6px;box-shadow:0 1px 3px #0001;background:var(--card,#fff);width:calc((100% - 6px)/4);transform:translateX(calc(var(--i,0) * 100%));transition:transform 170ms ease-out}
 button{color:inherit;position:relative;cursor:pointer;text-align:center;border:0;border-radius:6px;background:none;padding:5px 0;font:inherit;width:85px}
 button[aria-pressed=true]{font-weight:600}
 button:focus-visible{outline:2px solid var(--ring,#3565a4)}
@@ -30,7 +30,7 @@ p{margin:10px 0 0}
 </style>
 <main>
 <header>
-<nav aria-label="测试项目"><button type="button" aria-pressed="true">分块解码</button><button type="button" aria-pressed="false">差分保存</button><button type="button" aria-pressed="false">完整重写</button></nav>
+<nav aria-label="测试项目"><button type="button" aria-pressed="true">批量定位</button><button type="button" aria-pressed="false">分块解码</button><button type="button" aria-pressed="false">差分保存</button><button type="button" aria-pressed="false">完整重写</button></nav>
 <small>Apple M4 · 100 MiB · 627,991 条记录</small>
 </header>
 <div class="row axis"><span>线程</span><span>相对单线程加速比</span><span>耗时 ms</span><span>平均核数</span></div>
@@ -39,6 +39,8 @@ p{margin:10px 0 0}
 </main>
 <script>
 const data=[
+  [[182.438,93.773,52.138,48.399,46.983,38.821],[1.00,1.98,3.87,5.49,7.62,8.96],
+   "按记录序号和键定位 62 处并生成补丁，未预建索引。表中不含保存时间。10 线程连同 APFS 差分保存共 66.90 ms。"],
   [[76.895,39.573,20.298,16.042,13.589,11.954],[1,1.99,3.95,5.94,7.86,9.42],
    "固定结构分块输出，计入 UTF-8 校验和结果释放，排除读盘。平均核数取中位耗时那一轮的进程 CPU 时间除以墙钟时间。"],
   [[81.575,63.689,35.767,24.646,27.859,25.399],[.08,.08,.17,.29,.25,.32],

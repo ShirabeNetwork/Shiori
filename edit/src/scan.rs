@@ -18,6 +18,11 @@ pub struct Assignment<'a> {
     pub value: Range<u64>,
 }
 
+pub(crate) enum Event<'a> {
+    Header { raw: &'a str, line_start: u64 },
+    Assignment(Assignment<'a>),
+}
+
 /// Encode one TOML basic string, including the surrounding double quotes.
 pub fn quote(text: &str) -> String {
     use std::fmt::Write;
@@ -44,6 +49,58 @@ impl Editor {
     pub fn scan(&self, mut visit: impl FnMut(Assignment<'_>) -> ControlFlow<()>) -> io::Result<()> {
         self.unchanged()?;
         Scanner::new(self).walk(|a| Ok(visit(a)))
+    }
+
+    pub(crate) fn range_events(
+        &self,
+        range: Range<u64>,
+        visit: impl FnMut(Event<'_>) -> io::Result<ControlFlow<()>>,
+    ) -> io::Result<()> {
+        Scanner::range(self, range).events(visit)
+    }
+
+    // Visit only the immediate fields of a selected inline table. Insert at
+    // the end of the last value, before any trailing comma/comment.
+    pub(crate) fn inline_fields(
+        &self,
+        range: Range<u64>,
+        mut visit: impl FnMut(&str, Range<u64>) -> io::Result<()>,
+    ) -> io::Result<(u64, bool)> {
+        let mut s = Scanner::range(self, range);
+        if !s.take(b'{')? {
+            return Err(s.error("expected an inline table, found a scalar or array"));
+        }
+        let mut insert = s.offset();
+        let mut populated = false;
+        let mut key = Vec::new();
+        loop {
+            s.trivia()?;
+            if s.take(b'}')? {
+                break;
+            }
+            s.name(false, &mut key)?;
+            if !s.take(b'=')? {
+                return Err(s.error("expected equals in inline table"));
+            }
+            let value = s.value(true)?;
+            insert = value.end;
+            populated = true;
+            visit(
+                std::str::from_utf8(&key).map_err(|_| s.error("invalid key UTF-8"))?,
+                value,
+            )?;
+            s.trivia()?;
+            if s.take(b'}')? {
+                break;
+            }
+            if !s.take(b',')? {
+                return Err(s.error("expected comma in inline table"));
+            }
+        }
+        if s.peek()?.is_some() {
+            return Err(s.error("trailing data after inline table"));
+        }
+        Ok((insert, populated))
     }
 
     /// The occurrence number is zero-based among matching assignments.
@@ -161,6 +218,7 @@ impl<'a> CopyWindow<'a> {
 struct Scanner<'a> {
     source: &'a Editor,
     start: u64,
+    end: u64,
     buf: Vec<u8>,
     pos: usize,
     line: u64,
@@ -168,10 +226,14 @@ struct Scanner<'a> {
 }
 impl<'a> Scanner<'a> {
     fn new(source: &'a Editor) -> Self {
+        Self::range(source, 0..source.source_len())
+    }
+    fn range(source: &'a Editor, range: Range<u64>) -> Self {
         Self {
             source,
-            start: 0,
-            buf: Vec::with_capacity(WINDOW),
+            start: range.start,
+            end: range.end,
+            buf: Vec::with_capacity((range.end - range.start).min(WINDOW as u64) as usize),
             pos: 0,
             line: 1,
             stack: Vec::new(),
@@ -191,7 +253,7 @@ impl<'a> Scanner<'a> {
     fn refill(&mut self) -> io::Result<()> {
         self.start = self.offset();
         self.pos = 0;
-        let size = (self.source.source_len() - self.start).min(WINDOW as u64) as usize;
+        let size = (self.end - self.start).min(WINDOW as u64) as usize;
         self.buf.resize(size, 0);
         if size != 0 {
             self.source.read_at(self.start, &mut self.buf)?;
@@ -231,6 +293,17 @@ impl<'a> Scanner<'a> {
         }
         Ok(())
     }
+    fn trivia(&mut self) -> io::Result<()> {
+        loop {
+            self.space()?;
+            match self.peek()? {
+                Some(b'#') => self.comment()?,
+                Some(b'\n' | b'\r') => self.newline()?,
+                _ => return Ok(()),
+            }
+        }
+    }
+
     fn newline(&mut self) -> io::Result<()> {
         self.take(b'\r')?;
         if !self.take(b'\n')? {
@@ -310,12 +383,13 @@ impl<'a> Scanner<'a> {
         Ok(())
     }
 
-    fn value(&mut self) -> io::Result<Range<u64>> {
+    fn value(&mut self, inline: bool) -> io::Result<Range<u64>> {
         self.space()?;
         let start = self.offset();
         let mut end = start;
         while let Some(b) = self.peek()? {
             match b {
+                b',' | b'}' if inline && self.stack.is_empty() => break,
                 b'#' | b'\n' | b'\r' if self.stack.is_empty() => break,
                 b'#' => {
                     self.comment()?;
@@ -351,28 +425,46 @@ impl<'a> Scanner<'a> {
     }
 
     fn walk(
-        mut self,
+        self,
         mut visit: impl FnMut(Assignment<'_>) -> io::Result<ControlFlow<()>>,
     ) -> io::Result<()> {
+        self.events(|event| match event {
+            Event::Header { .. } => Ok(ControlFlow::Continue(())),
+            Event::Assignment(a) => visit(a),
+        })
+    }
+
+    fn events(
+        mut self,
+        mut visit: impl FnMut(Event<'_>) -> io::Result<ControlFlow<()>>,
+    ) -> io::Result<()> {
         self.refill()?;
-        if self.buf.starts_with(b"\xef\xbb\xbf") {
+        if self.start == 0 && self.buf.starts_with(b"\xef\xbb\xbf") {
             self.pos += 3;
         }
         let (mut header, mut key) = (Vec::new(), Vec::new());
         loop {
+            let line_start = self.offset();
             self.space()?;
             match self.peek()? {
                 None => break,
                 Some(b'#') => self.comment()?,
                 Some(b'\n' | b'\r') => self.newline()?,
-                Some(b'[') => self.name(true, &mut header)?,
+                Some(b'[') => {
+                    self.name(true, &mut header)?;
+                    let raw = std::str::from_utf8(&header)
+                        .map_err(|_| self.error("invalid header UTF-8"))?;
+                    if visit(Event::Header { raw, line_start })?.is_break() {
+                        break;
+                    }
+                }
                 Some(_) => {
                     self.name(false, &mut key)?;
                     if !self.take(b'=')? {
                         return Err(self.error("missing equals"));
                     }
                     let line = self.line;
-                    let value = self.value()?;
+                    let value = self.value(false)?;
                     let assignment = Assignment {
                         line,
                         header: std::str::from_utf8(&header)
@@ -381,7 +473,7 @@ impl<'a> Scanner<'a> {
                             .map_err(|_| self.error("invalid key UTF-8"))?,
                         value,
                     };
-                    if visit(assignment)?.is_break() {
+                    if visit(Event::Assignment(assignment))?.is_break() {
                         break;
                     }
                 }
