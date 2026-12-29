@@ -2,7 +2,7 @@
 
 # Locked-memory benchmarks on netcup
 
-[Interactive latency chart](linux.html) · [Raw process results](netcup.txt) · [Driver](linux.py) · [M4 and APFS comparison](README.md)
+[Raw process results](netcup.txt) · [Driver](linux.py) · [M4 and APFS comparison](README.md)
 
 The 100 MiB TOML file contains 627,991 `[[record]]` entries. With the input locked in memory, one to four threads gave a **2.96×** speedup for Shiori chunked decoding, **2.70×** for a contiguous Vec, **3.29×** for sparse lookup and **1.92×** for rendering a complete output in memory. Median ext4 time for writing a full file from known patch positions barely changed.
 
@@ -13,6 +13,8 @@ Each process loads and locks the input and starts its worker pool before timing.
 Each configuration ran in three independent processes in rotating order. Each process warmed up once and ran 11 timed rounds. All latencies are medians of the three process medians, in milliseconds. Core usage is process CPU time divided by wall time for the corresponding run. Speedup divides one-thread latency by four-thread latency for the same method. Efficiency divides that speedup by four.
 
 ### Decode every field
+
+![Decode latency with locked input on one, two and four threads. At four threads Shiori takes 66.97 ms for a contiguous Vec and 49.69 ms for Chunks.](charts/en/linux-decode.png)
 
 | Method and output | 1 thread | 2 threads | 4 threads | Avg. cores at 4 threads | Speedup | Efficiency |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -25,6 +27,8 @@ The [decoder](../examples/throughput.rs) and [Rayon adapter for toml-spanner 1.0
 Four-thread Vec process medians ranged from 62.435 to 70.249 ms for Shiori and from 230.555 to 417.869 ms for toml-spanner. Individual rounds varied more. In one Shiori process they ranged from 59.814 to 130.080 ms. Variation persists with locked input. We did not isolate VM scheduling, memory bandwidth, allocation or synchronization costs.
 
 ### Locate 62 values by path
+
+![Sparse lookup in locked memory. Shiori falls from 83.68 ms on one thread to 25.41 ms on four.](charts/en/linux-lookup.png)
 
 Each program receives record ordinals and new names, with no prebuilt index. Timing ends when the patch plan is ready. Each implementation can read its scan windows directly from the borrowed input. An [independent script](workload.py) checks the selected byte ranges.
 
@@ -39,6 +43,8 @@ Each program receives record ordinals and new names, with no prebuilt index. Tim
 
 ### Render the full output with known offsets
 
+![Rendering 100 MiB into memory on four threads takes 4.02 ms for direct output and 4.93 ms for copy and patch.](charts/en/linux-output.png)
+
 | Method | 1 thread | 2 threads | 4 threads | Avg. cores at 4 threads | Speedup | Efficiency |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Shiori direct from plan | 7.722 | 6.013 | 4.017 | 3.79 | 1.92× | 48% |
@@ -47,6 +53,8 @@ Each program receives record ordinals and new names, with no prebuilt index. Tim
 The [output driver](../examples/render.rs) sets up 62 equal-length edits and locks both the input and a separate 100 MiB destination. Both implementations fill the entire output in 512 KiB blocks per round. Preserved spans and replacements are checked afterward. The baseline copies in parallel and then overwrites 852 bytes at known offsets. Shiori's `Plan::write_into` also handles shifted and variable-length spans. Four-thread process medians overlap at 3.468–4.249 ms for Shiori and 3.605–5.409 ms for copy and patch. Nearly four busy cores yielded less than 4× speedup. This experiment cannot establish whether the machine reached its memory bandwidth limit.
 
 ## Filesystem comparison
+
+![Full writes at known offsets with locked file cache. Extra workers improve tmpfs latency while ext4 latency changes little.](charts/en/linux-files.png)
 
 The parent process used shared mappings to lock one input each on ext4 and tmpfs. Child processes still performed file operations. Each configuration warmed up once before 11 lookup or seven write rounds. Results are medians. Neither filesystem cloned the file. Saving includes staging in the destination directory, writing all 100 MiB and renaming. By default the editor skips `fsync`.
 

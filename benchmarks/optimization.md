@@ -2,13 +2,15 @@
 
 # Where large TOML edits spend time
 
-[Stage timings](m4-latency.txt) · [Latency and concurrent output](strong.html) · [Baseline workloads](README.md)
+[Stage timings](m4-latency.txt) · [Baseline workloads](README.md)
 
 These diagnostic runs used a dense 100 MiB file on the same Apple M4 with a USB APFS SSD. Each edit replaced 62 names totaling 852 bytes without changing their length. Temporary builds added timing points or changed one parameter. The library defaults stayed unchanged. Subtracting medians across experiments cannot isolate individual stages.
 
 The [subsequent locked-memory experiment](linux.md) compares resident input, output to memory, tmpfs and ext4. Four-thread sparse lookup used 3.66 cores, while full ext4 output at known offsets used 1.46 cores. Raising the write thread count from one to four brought no speedup. Account for the filesystem and clone support when choosing write concurrency.
 
 ## A single batch of edits
+
+![APFS save times from one to 32 writers. Sixteen workers have the lowest P90 and 32 the lowest median.](charts/en/m4-writers.png)
 
 **Focus on writing and closing the file first.** In an open-to-commit experiment with ten threads, median lookup and planning took 11.512 ms, followed by a median 26.046 ms save. Across 31 saves, the median clone took only 0.085 ms. Retain the clone, staging and atomic replacement strategy.
 

@@ -17,7 +17,7 @@ shiori-edit = "0.1"
 
 只做解析时添加 [`par-toml`](https://crates.io/crates/par-toml) 和 Serde 即可。[派生宏](https://crates.io/crates/par-toml-derive)已由 `par-toml` 导出。只做编辑时单独添加 [`shiori-edit`](https://crates.io/crates/shiori-edit) 即可。文件示例用 `tempfile` 创建临时目录，可用 `cargo add tempfile` 安装。
 
-[解析 API](https://docs.rs/par-toml/latest/par_toml/) · [编辑 API](https://docs.rs/shiori-edit/latest/shiori_edit/) · [基准与复现](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/readme_zh.md)
+[解析 API](https://docs.rs/par-toml/latest/par_toml/) · [编辑 API](https://docs.rs/shiori-edit/latest/shiori_edit/) · [跑分图](#实测摘要) · [基准与复现](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/readme_zh.md)
 
 | 使用场景 | 入口 | 输入和内存 |
 | --- | --- | --- |
@@ -182,7 +182,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 同一台 netcup 虚拟机，100 MiB 输入，4 线程。整份读取并生成连续 Vec，Shiori FULL 为 82.29 ms，分块 toml-spanner 为 239.58 ms。STREAM 分批消费为 82.01 ms，进程峰值内存中位数 25.60 MiB，FULL 为 236.90 MiB。按路径首次定位 62 处时 STREAM 为 33.10 ms，同一编辑器复用索引时为 0.74 ms，不含保存。
 
-[计时边界与基线源码](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes_zh.md) · [延迟与峰值图](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.html)
+![100 MiB 文件解码。4 线程 FULL 模式下，Shiori 为 82.29 ms，分块 toml-spanner 为 239.58 ms。STREAM 单独分批消费。](benchmarks/charts/zh/modes-decode.png)
+
+[计时边界与基线源码](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes_zh.md) · [定位](benchmarks/charts/zh/modes-lookup-4.png) · [保存](benchmarks/charts/zh/modes-save.png)
 
 ### netcup · 4 vCPU · 锁页
 
@@ -190,7 +192,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 已知修改范围时，生成完整内存输出从 7.72 降到 4.02 ms。锁住源文件缓存页后，ext4 整份保存从 136.21 变为 136.78 ms，增加写入线程没有缩短耗时。该环境未能克隆文件，62 处等长改动合计 852 字节，每次仍需输出完整的 100 MiB。
 
-[锁页基准和复现命令](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux_zh.md) · [延迟图](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux.html) · [原始测量](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/netcup.txt)
+![锁页输入下 1、2、4 线程的解码延迟。Shiori 使用 4 线程生成连续 Vec 耗时 66.97 ms，保留分块耗时 49.69 ms。](benchmarks/charts/zh/linux-decode.png)
+
+[锁页基准和复现命令](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux_zh.md) · [原始测量](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/netcup.txt) · [定位](benchmarks/charts/zh/linux-lookup.png) · [内存输出](benchmarks/charts/zh/linux-output.png) · [文件写入](benchmarks/charts/zh/linux-files.png)
 
 ### Apple M4 · 10 核 · 外接 APFS
 
@@ -203,7 +207,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - 已知范围时，APFS 克隆后修改 62 处仅显式写入 852 字节。10 线程两次测试的中位数为 33.30 和 25.40 ms。强制完整输出时，单线程 C++ `mmap + writev` 在本机更快。
 - 用 `rewrite_to` 改写全部 627,991 个名字，含读取和完整文件输出共 2.47 秒，进程峰值 RSS 为 2.58 MiB。
 
-[基准方法、线程扩展、内存和跨语言对照](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/readme_zh.md) · [强基线原始测量](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/m4-strong.txt) · [强基线图表](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/strong.html) · [线程扩展图表](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/scaling.html)
+![Apple M4 从 100 MiB 内存输入解码为连续 Vec。10 线程 Shiori 为 16.88 ms，分块 toml-spanner 为 42.95 ms。](benchmarks/charts/zh/m4-decode.png)
+
+[基准方法、线程扩展、内存和跨语言对照](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/readme_zh.md) · [强基线原始测量](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/m4-strong.txt) · [定位](benchmarks/charts/zh/m4-plan.png) · [APFS 保存](benchmarks/charts/zh/m4-save.png) · [线程扩展](benchmarks/charts/zh/m4-scale-decode.png)
 
 ## 测试和复现
 

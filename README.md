@@ -17,7 +17,7 @@ shiori-edit = "0.1"
 
 For parsing, add [`par-toml`](https://crates.io/crates/par-toml) and Serde. The parser re-exports its [derive macros](https://crates.io/crates/par-toml-derive). For editing, [`shiori-edit`](https://crates.io/crates/shiori-edit) works on its own. The file examples use `tempfile` to create disposable directories. Run `cargo add tempfile` to try them.
 
-[Parser API](https://docs.rs/par-toml/latest/par_toml/) · [Editor API](https://docs.rs/shiori-edit/latest/shiori_edit/) · [Benchmarks](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md)
+[Parser API](https://docs.rs/par-toml/latest/par_toml/) · [Editor API](https://docs.rs/shiori-edit/latest/shiori_edit/) · [Latency charts](#measurements) · [Benchmarks](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md)
 
 | Task | API | Memory use |
 | --- | --- | --- |
@@ -184,7 +184,9 @@ Choose one field on the root struct. Serde decodes the preceding metadata. The p
 
 On a netcup VM with four threads and a 100 MiB input, reading the file and returning a contiguous `Vec` took 82.29 ms with Shiori FULL and 239.58 ms with a parallel adapter for toml-spanner. STREAM consumed and released batches in 82.01 ms. Median peak memory was 25.60 MiB for STREAM and 236.90 MiB for FULL. Finding 62 values took 33.10 ms on the first STREAM query and 0.74 ms with the same editor's index, excluding the save.
 
-[Timing boundaries and baseline code](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.md) · [Latency and peak memory](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.html)
+![100 MiB file decode. With four threads, FULL takes 82.29 ms with Shiori and 239.58 ms with partitioned toml-spanner. STREAM consumes each batch separately.](benchmarks/charts/en/modes-decode.png)
+
+[Timing boundaries and baseline code](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.md) · [Lookup](benchmarks/charts/en/modes-lookup-4.png) · [Save](benchmarks/charts/en/modes-save.png)
 
 ### netcup · 4 vCPUs · locked input
 
@@ -192,7 +194,9 @@ With the same 100 MiB input loaded and locked before timing, going from one to f
 
 With known edit offsets, rendering a complete output in memory fell from 7.72 to 4.02 ms. With source pages locked, writing a complete file to ext4 took 136.21 ms with one thread and 136.78 ms with four. This filesystem did not clone files, so each run wrote all 100 MiB for 62 equal-length edits totaling 852 bytes.
 
-[Method and reproduction](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux.md) · [Latency](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux.html) · [Raw measurements](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/netcup.txt)
+![Decode latency with locked input on one, two and four threads. At four threads Shiori takes 66.97 ms for a contiguous Vec and 49.69 ms for Chunks.](benchmarks/charts/en/linux-decode.png)
+
+[Method and reproduction](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux.md) · [Raw measurements](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/netcup.txt) · [Lookup](benchmarks/charts/en/linux-lookup.png) · [Memory output](benchmarks/charts/en/linux-output.png) · [Filesystem writes](benchmarks/charts/en/linux-files.png)
 
 ### Apple M4 · 10 cores · external APFS drive
 
@@ -205,7 +209,9 @@ These runs used a dense variant of the [100 MiB SampleTestFiles fixture](https:/
 - With known offsets, cloning the file and applying 62 patches wrote 852 bytes explicitly. Two ten-thread runs had medians of 33.30 and 25.40 ms. Single-threaded C++ `mmap + writev` was faster for a forced full rewrite on this drive.
 - Rewriting all 627,991 names via `rewrite_to` took 2.47 seconds including input and output, with 2.58 MiB peak RSS.
 
-[Methods and comparisons](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md) · [Raw measurements](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/m4-strong.txt) · [Baselines](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/strong.html) · [Thread scaling](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/scaling.html)
+![Apple M4, typed Vec from 100 MiB in memory. At ten threads Shiori takes 16.88 ms and partitioned toml-spanner takes 42.95 ms.](benchmarks/charts/en/m4-decode.png)
+
+[Methods and comparisons](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md) · [Raw measurements](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/m4-strong.txt) · [Lookup](benchmarks/charts/en/m4-plan.png) · [APFS save](benchmarks/charts/en/m4-save.png) · [Thread scaling](benchmarks/charts/en/m4-scale-decode.png)
 
 ## Tests and reproduction
 

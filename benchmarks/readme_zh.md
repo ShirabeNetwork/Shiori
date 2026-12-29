@@ -2,21 +2,28 @@
 
 # Shiori 基准
 
+| 实验 | 延迟图（PNG） |
+| --- | --- |
+| 文件加载 | [解码](charts/zh/modes-decode.png) · [单线程定位](charts/zh/modes-lookup-1.png) · [4 线程定位](charts/zh/modes-lookup-4.png) · [保存](charts/zh/modes-save.png) |
+| Linux 锁页 | [解码](charts/zh/linux-decode.png) · [定位](charts/zh/linux-lookup.png) · [内存输出](charts/zh/linux-output.png) · [ext4 与 tmpfs](charts/zh/linux-files.png) |
+| M4 基线对照 | [强类型 Vec](charts/zh/m4-decode.png) · [文档树](charts/zh/m4-tree.png) · [定位](charts/zh/m4-plan.png) · [保存](charts/zh/m4-save.png) · [写入并发度](charts/zh/m4-writers.png) |
+| M4 线程扩展 | [解码](charts/zh/m4-scale-decode.png) · [定位](charts/zh/m4-scale-lookup.png) · [克隆并修改](charts/zh/m4-scale-clone.png) · [整份重写](charts/zh/m4-scale-rewrite.png) |
+
 ## 对齐文件加载方式
 
-[STREAM、FULL 和预载锁页对照](modes_zh.md) · [延迟与峰值内存](modes.html) · [逐进程结果](modes-netcup.txt) · [脚本](modes.py)
+[STREAM、FULL 和预载锁页对照](modes_zh.md) · [逐进程结果](modes-netcup.txt) · [脚本](modes.py)
 
 同样从文件读到连续 Vec，4 线程 Shiori FULL 为 82.29 ms，分块 toml-spanner 为 239.58 ms。按序号定位 62 处，Shiori STREAM 首次为 33.10 ms，复用索引为 0.74 ms，FULL 包括整份加载为 50.89 ms。下面保留更早版本的独立测量。
 
 ## Linux 锁页与文件系统对照
 
-[netcup 结果与复现](linux_zh.md) · [延迟图](linux.html) · [原始数据](netcup.txt) · [运行脚本](linux.py)
+[netcup 结果与复现](linux_zh.md) · [原始数据](netcup.txt) · [运行脚本](linux.py)
 
 在 4 vCPU 虚拟机上分别测量纯内存解码、稀疏定位、完整内存输出及锁住源文件缓存页的 ext4 和 tmpfs。4 线程输出连续 Vec 时，Shiori 为 66.97 ms，分块 toml-spanner 为 297.32 ms。已知位置时，从 1 到 4 线程，Shiori 完整内存输出加速 1.92 倍，ext4 整份保存的中位耗时基本不变。
 
 ## Apple M4
 
-[新强基线原始输出](m4-strong.txt) · [首轮跨语言测试](m4-compare.txt) · [可切换工作负载的线程图](scaling.html) · [首轮块大小和数据布局实验](m4.txt)
+[新强基线原始输出](m4-strong.txt) · [首轮跨语言测试](m4-compare.txt) · [首轮块大小和数据布局实验](m4.txt)
 
 测试机为 Apple M4，4 个性能核和 6 个能效核，16 GiB 内存，macOS 26.5.2，USB 接入的 APFS SSD。Rust 1.95.0 release，C++20 Apple Clang 21，使用 `-O3 -march=native -DNDEBUG`。系统默认调度，不绑核。各实现使用同一份 104,857,600 字节的文件。它有 627,991 条表数组记录，字段顺序稳定，字符串均为 ASCII，适合按已知模式解码。结果不能外推到任意 TOML 布局、硬件或存储设备。
 
@@ -24,13 +31,15 @@
 
 ## 强基线对照
 
-[原始测量与伪表头测试](m4-strong.txt) · [中位延迟图](strong.html) · [分段计时、文件 I/O 与优化方向](optimization_zh.md) · [运行脚本](compare.sh)
+[原始测量与伪表头测试](m4-strong.txt) · [分段计时、文件 I/O 与优化方向](optimization_zh.md) · [运行脚本](compare.sh)
 
-两份图表的柱长都从零开始，与该视图内的中位耗时成正比，越短越快。定位与保存默认放大按需处理的 4 项，切换到「全部 7 项」即可在统一的毫秒刻度上比较整份解析器。并发写入单独测量已知偏移时的保存延迟，右列为 P90。
+柱长从零开始，表示中位延迟，单位为毫秒，越短越快。定位图和保存图的上半部分放大四项按需处理的结果，下半部分把七种实现放在同一刻度上。[写入并发度对照](charts/zh/m4-writers.png)使用已知偏移，另列 P90。
 
 执行 `./benchmarks/compare.sh strong`。本组单独测量连续强类型结果、从文件定位并生成计划、从文件定位并保存。各列只能在相同任务内比较。单个合成样本无法确定通用 TOML 性能排名。
 
 ### 同线程数解码为连续 Vec
+
+![Apple M4 从 100 MiB 内存输入解码为连续 Vec。10 线程 Shiori 为 16.88 ms，分块 toml-spanner 为 42.95 ms。](charts/zh/m4-decode.png)
 
 [给 toml-spanner 1.0.3 写的 Rayon 适配器](../examples/spanner/mod.rs) 调用[原生派生解码](https://docs.rs/toml-spanner/1.0.3/toml_spanner/)。分块由基准程序实现，依赖本样本的标准表头和安全切点。每块独享一个 arena，保留至有序合并后的结果消费完毕。两边的目标块大小均为 256 KiB，都从内存字节开始，用 simdutf8 验证 UTF-8，包含结果合并和释放。计时前对照整份 Serde 的元数据和全部 627,991 条记录的每个字段。
 
@@ -48,6 +57,8 @@
 
 ### 按记录序号和键定位、差分保存
 
+![M4 定位 62 个名字并生成补丁，Shiori 耗时 10.74 ms。两个更快的固定格式搜索在多行字符串测试中选错记录。](charts/zh/m4-plan.png)
+
 [独立脚本](workload.py) 生成两个文件。传给每个程序的查询文件只含零起始的记录序号和新字符串。参考文件保留 62 个原始字节范围，计时后用于核对定位结果。没有预建索引。所有实现都要从打开源文件开始，自行定位每个 `[[record]]` 的 `name`。定位列到生成补丁为止。保存列重新执行完整操作，包含克隆、并行写入 852 字节、关闭文件和原子重命名。保存后的替换内容和所有未改动区间均由脚本核对。
 
 | 实现 | 定位 ms | 定位平均核数 | 定位 RSS MiB | 含保存 ms | 含保存 RSS MiB |
@@ -60,6 +71,8 @@
 | C++ toml++ 整份 | 821.347 | 1.00 | 975.56 | 862.259 | 975.73 |
 | toml_edit 整份 | 2650.524 | 0.84 | 2960.31 | 3072.196 | 3305.91 |
 
+![APFS 定位并保存。上图放大四项按需处理的结果，下图加入三种整份解析器，用统一刻度比较。](charts/zh/m4-save.png)
+
 - [Rust 入口](../examples/locate.rs) 共用 `Editor` 的文件读取、计划和保存后端。Shiori 调用 `Editor::batch`，使用与 `Document::batch_write` 相同的命令和路径解析，结果另存以便每一轮都从同一个原件开始。按需定位假设输入合法，保留原文拼写，不做全文件语义校验。
 - 两个 Rust 按需对照分别用 [toml_parser 1.1.7 词法器](https://docs.rs/toml_parser/latest/toml_parser/) 和 `memchr::memmem` 在 512 KiB 分块中建立表头位置表，再由 toml-spanner 解析被选中的 62 条记录。两者都依赖固定的表头拼写、换行和候选切点，词法器能跳过块内的字符串。直接字节搜索还要求字符串中没有伪表头。
 - [C++ 基线](baseline.cpp) 的纯文本路径通过 `mmap` 和 GCD 并行搜索固定表头与单行名字。[toml++ 3.5.2](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.2) 路径查找语法节点，用一次前向扫描将行列号转换为本样本的 ASCII 字节位置。两者都用 `clonefile`、GCD 并行 `pwrite` 和重命名。
@@ -71,6 +84,8 @@
 [上一次同机测量](m4-strong-first.txt)中，Shiori 定位为 12.088 ms，含保存为 68.663 ms。复测前改进了 toml-spanner 解码对照的切点选择，使同一程序也能处理末尾大段注释的 814 条记录样本。两份样本均已逐字段对照 Serde。编辑代码在两次测量之间没有变化。
 
 ## 首轮从内存解析
+
+![M4 分块解码延迟从单线程 76.90 ms 降至 10 线程 11.95 ms。](charts/zh/m4-scale-decode.png)
 
 预先把完整文件读进内存。计入 UTF-8 处理、解码、构造与释放结果，不含文件读取及线程池初始化。Shiori 目标块大小 256 KiB，密集样本共 399 块。生成代码测 11 轮，分块 Serde 和 Shiori 通用树各 7 轮，其他方式各 5 轮。
 
@@ -90,6 +105,8 @@
 
 分块 10 线程加速比为 6.43 倍，吞吐 8.17 GiB/s。四种强类型实现都借用原文字符串。计时前对照整份 Serde 结果，逐条比较所有字段及文档元数据。连续 Vec 需要额外合并分块。`toml-spanner` 使用其原生派生宏和日期类型，先解析进 arena 再映射到等价结构。
 
+![完整文档树的构建和释放延迟及峰值内存。单线程 toml-spanner 最快，为 292.07 ms。](charts/zh/m4-tree.png)
+
 | 完整通用文档树 | 线程 | 耗时 ms | 平均核数 | 峰值 RSS MiB |
 | --- | ---: | ---: | ---: | ---: |
 | Shiori Table | 1 | 986.065 | 1.00 | 748.05 |
@@ -100,6 +117,8 @@
 通用树仅在调用方显式请求时构造。此处各库使用自己的树布局、所有权和分配方式。`toml-spanner` 在这个任务上最快。Shiori 在通用树路径跳过了无需保留的临时位置换算。用户提供的 Serde 类型仍获得文档绝对跨度。
 
 ## 首轮从文件编辑
+
+![APFS 克隆并修改，延迟从单线程 81.58 ms 降至 10 线程 25.40 ms。](charts/zh/m4-scale-clone.png)
 
 每 10,000 条记录选取一条，等长替换 62 个 `name` 值，合计 852 字节。所有实现都要打开源文件、在同一文件系统暂存并重命名。没有调用 `fsync`。计时结束后用独立的 Python 脚本逐段对照替换文本和所有未改动字节。已知偏移组预先给出相同的替换范围。按键定位组自行找出范围，程序同时核对命中位置。
 
@@ -113,6 +132,8 @@
 | Shiori 强制完整输出 | 1 | 2465.694 | 0.01 | 2.53 |
 | Shiori 强制完整输出 | 10 | 1869.045 | 0.04 | 8.83 |
 | C++ mmap + writev 完整输出 | 1 | 1712.505 | 0.02 | 101.41 |
+
+![USB 外接盘上整份重写耗时，单线程为 2465.69 ms，10 线程为 1869.05 ms。](charts/zh/m4-scale-rewrite.png)
 
 克隆组测 11 轮，表中为增加 GCD 对照后的第二次实验。第一次实验中 Shiori 10 线程和 C++ 单线程分别为 33.302 ms 和 75.432 ms。存储延迟波动较大，不能据此认定两种并行实现有稳定的速度差。克隆时 852 字节是显式写入的字节数，APFS 仍涉及块复制和元数据操作。完整输出组测 5 轮，默认工作块 512 KiB。此时 C++ 单线程在这块盘上更快。Shiori 10 线程相对自身单线程提速 1.32 倍，CPU 占用很低。
 
@@ -128,6 +149,8 @@ Shiori 只做词法定位，搜索顺序执行，随后并行输出。两个 Rus
 另一组密集改写用 `rewrite_to` 改动全部 627,991 个名字，替换长度保持一致。单线程 5 轮中位数为 2472.993 ms，平均 0.12 核，峰值 RSS 2.58 MiB。它只缓存当前替换和三个 128 KiB 窗口。原始输出中的 `block` 参数只对并行保存计划生效。
 
 ## 按逻辑路径批量定位
+
+![M4 独立线程扩展测试中，批量定位从单线程 65.81 ms 降至 10 线程 12.71 ms。](charts/zh/m4-scale-lookup.png)
 
 [批量写入原始记录](m4-batch.txt) · [复现脚本](batch.sh)
 
@@ -168,3 +191,7 @@ Shiori 只做词法定位，搜索顺序执行，随后并行输出。两个 Rus
 - [样本生成脚本](../fixtures/generate.sh) 下载 [SampleTestFiles 的生成器](https://www.sampletestfiles.com/sample-files/toml/100mb/)，在限制文件访问的 Node 环境中执行。原始流式分支仅生成 814 条记录并用注释填充。密集版将阈值从 32 MiB 调至 128 MiB，生成网页列出的 627,991 条记录。两者各 100 MiB，属于合成测试文件。脚本保留已有的同名样本。
 - [比较脚本](compare.sh) 下载固定版本的 toml++ 单头文件并编译 [C++ 基线](baseline.cpp)。生成的文件、依赖和二进制都留在本地。可单独传入 `strong`、`parse`、`edit`、`clone`、`index` 或 `dense`。输出文件暂存在构建目录。差分组需要源文件和目标目录位于支持克隆的同一文件系统，查看 `cloned` 字段确定实际路径。强基线的保存对照仅在支持克隆的 macOS 文件系统运行，其他系统仍可测定位与解码。
 - [Rust 解析基准](../examples/throughput.rs) 和 [编辑基准](../examples/patch.rs) 也可独立运行。先执行 `cargo build --release --examples`，再执行 `./benchmarks/run.sh` 可另外测量块大小、注释密集样本、64 MiB 数组和约 61 MiB 的普通表集合。
+
+## 重新生成 PNG 图表
+
+在仓库根目录执行 `uv run --python 3.13 benchmarks/charts.py`。[绘图脚本](charts.py)读取已保存的原始跑分记录，在 `benchmarks/charts/` 下生成中英文两套图片，无需重跑基准。macOS 使用系统字体。Debian 需要安装 `fonts-liberation2` 和 `fonts-noto-cjk`。

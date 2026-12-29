@@ -2,7 +2,7 @@
 
 # Compare Shiori and the baselines with matched input loading
 
-[Latency and peak memory](modes.html) · [Per-process results](modes-netcup.txt) · [Driver](modes.py) · [File API](../edit/README.md)
+[Per-process results](modes-netcup.txt) · [Driver](modes.py) · [File API](../edit/README.md)
 
 We retested the same dense 100 MiB file with 627,991 records on a four-vCPU netcup VM. Each file round starts by opening the file. The parent locks its cache pages before timing. The resident runs load and lock the complete input in each process before timing. These measurements cover warm-cache costs. Cold-storage latency can differ substantially.
 
@@ -22,6 +22,8 @@ The Rust memmem and C++ search programs assume fixed formatting. They cannot est
 
 ## Read and decode
 
+![100 MiB file decode. With four threads, FULL takes 82.29 ms with Shiori and 239.58 ms with partitioned toml-spanner. STREAM consumes each batch separately.](charts/en/modes-decode.png)
+
 Both FULL runs open the same file with `Editor::open_with_mode(path, FULL)` and produce one contiguous Vec. Times include UTF-8 processing, decoding, merging and destruction. Both target 256 KiB blocks. STREAM uses an 8 MiB input window, decodes within each batch in parallel and drops its Vec after consumption. Its output has a different lifetime, so compare the two FULL rows for equivalent output.
 
 | Method | 1 thread (ms) | 4 threads (ms) | 4 threads, range of process medians (ms) | 4 threads, peak MiB |
@@ -33,6 +35,8 @@ Both FULL runs open the same file with `Editor::open_with_mode(path, FULL)` and 
 Shiori FULL was **2.91× as fast** as partitioned toml-spanner FULL on four threads. The memory column shows the median of process peaks. The highest STREAM peak across the three processes was 37.00 MiB. STREAM also checks boundaries between batches and took longer on one thread. The four-thread latency ranges for the two Shiori modes overlap.
 
 ## First lookup of 62 values
+
+![Four-thread lookup of 62 values. Shiori takes 50.89 ms with FULL, 33.10 ms with STREAM and 27.15 ms with preloaded input.](charts/en/modes-lookup-4.png)
 
 Programs receive only row numbers and replacement strings. An [independent script](workload.py) keeps the original byte offsets. Each round creates an index, locates targets and plans patches, excluding output. The table shows four-thread timings in milliseconds.
 
@@ -47,6 +51,10 @@ Programs receive only row numbers and replacement strings. An [independent scrip
 - With locked resident input, Shiori still took about 23.53 ms longer than memmem. Literal search retains a speed advantage without file loading. Shiori checks quotation, delimiters and structure at candidate cuts and can fall back to a lexical scan if a cut is ambiguous. We did not isolate the cost of each check.
 - A full tree from single-threaded toml-spanner FULL took 1325.28 ms and peaked at 704.29 MiB. This task has a different output from typed decoding.
 - A file run locks kernel file pages and still performs reads. A resident run borrows the locked process buffer. Subtracting these independently measured columns cannot isolate copy time.
+
+### Single-thread lookup on the same input
+
+![Single-thread lookup of 62 values. Shiori takes 117.94 ms with FULL, 97.22 ms with STREAM and 88.26 ms with preloaded input.](charts/en/modes-lookup-1.png)
 
 ### First and repeated STREAM lookups
 
@@ -63,6 +71,8 @@ The order of the old and new first-lookup times reversed across the two series. 
 After a real `Document` commit, variable-length replacements of existing values can shift header positions according to preserved output segments. Inserting a key or detecting an external replacement discards the index. [Multi-round tests](../edit/tests/modes.rs) compare with a fresh plan in every round and exercise new ordinals with the same index.
 
 ## Locate and save
+
+![Four-thread lookup and save on ext4. Shiori takes 188.43 ms with FULL and 169.80 ms with STREAM.](charts/en/modes-save.png)
 
 All three Rust approaches use `Plan::save`. Timing starts at source open and ends after the staged file has been renamed. The 62 replacements total 852 bytes. File cloning was unavailable on this ext4 volume. Every run wrote the complete 100 MiB without `fsync`. Each configuration used one four-thread process with a warm-up and five timed rounds. Verification of preserved bytes and replacements ran separately. Treat these numbers as a filesystem comparison.
 

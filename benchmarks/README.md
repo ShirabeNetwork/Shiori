@@ -2,21 +2,28 @@
 
 # Shiori benchmarks
 
+| Experiment | Latency charts (PNG) |
+| --- | --- |
+| File loading | [Decode](charts/en/modes-decode.png) · [Lookup, 1 thread](charts/en/modes-lookup-1.png) · [Lookup, 4 threads](charts/en/modes-lookup-4.png) · [Save](charts/en/modes-save.png) |
+| Linux, locked pages | [Decode](charts/en/linux-decode.png) · [Lookup](charts/en/linux-lookup.png) · [Memory output](charts/en/linux-output.png) · [ext4 and tmpfs](charts/en/linux-files.png) |
+| M4 baselines | [Typed Vec](charts/en/m4-decode.png) · [Document tree](charts/en/m4-tree.png) · [Lookup](charts/en/m4-plan.png) · [Save](charts/en/m4-save.png) · [Write concurrency](charts/en/m4-writers.png) |
+| M4 thread scaling | [Decode](charts/en/m4-scale-decode.png) · [Lookup](charts/en/m4-scale-lookup.png) · [Clone and patch](charts/en/m4-scale-clone.png) · [Full rewrite](charts/en/m4-scale-rewrite.png) |
+
 ## Matched file loading
 
-[STREAM, FULL and preloaded input](modes.md) · [Latency and peak memory](modes.html) · [Raw process results](modes-netcup.txt) · [Driver](modes.py)
+[STREAM, FULL and preloaded input](modes.md) · [Raw process results](modes-netcup.txt) · [Driver](modes.py)
 
 Reading the same file and producing a contiguous Vec with four threads took 82.29 ms with Shiori FULL and 239.58 ms with a Rayon adapter for toml-spanner. Locating 62 values by ordinal took 33.10 ms on the first STREAM query, 0.74 ms with the same editor's index and 50.89 ms with FULL including loading. The sections below report earlier independent runs.
 
 ## Linux locked memory and filesystems
 
-[netcup results and reproduction](linux.md) · [Latency](linux.html) · [Raw data](netcup.txt) · [Driver](linux.py)
+[netcup results and reproduction](linux.md) · [Raw data](netcup.txt) · [Driver](linux.py)
 
 Separate experiments on a four-vCPU VM measured decoding, sparse lookup, output to memory and output to ext4 and tmpfs with locked source pages. With input already resident, a contiguous Vec took 66.97 ms with Shiori and 297.32 ms with chunked toml-spanner on four threads. For known offsets, going from one to four threads made complete output in memory 1.92× faster. Median time for a full ext4 save barely changed.
 
 ## Apple M4
 
-[Matched baselines](m4-strong.txt) · [First cross-language run](m4-compare.txt) · [Thread scaling by workload](scaling.html) · [Initial block sizes and layouts](m4.txt)
+[Matched baselines](m4-strong.txt) · [First cross-language run](m4-compare.txt) · [Initial block sizes and layouts](m4.txt)
 
 The Apple M4 has four performance and six efficiency cores. The machine had 16 GiB RAM, macOS 26.5.2 and an external APFS SSD on USB. We used Rust 1.95.0 release and Apple Clang 21 with C++20 and `-O3 -march=native -DNDEBUG`. The OS scheduled workers without affinity settings. All implementations read the same 104,857,600-byte fixture. It contains 627,991 table rows with consistent field order and ASCII strings, a favorable case for typed decoding. Other layouts, processors and storage can behave differently.
 
@@ -24,13 +31,15 @@ Each configuration used a separate process and one warm-up. Tables report median
 
 ## Matched baselines
 
-[Measurements and misleading header probe](m4-strong.txt) · [Median latency](strong.html) · [Where time goes](optimization.md) · [Driver](compare.sh)
+[Measurements and misleading header probe](m4-strong.txt) · [Where time goes](optimization.md) · [Driver](compare.sh)
 
-Bar lengths start at zero and show median latency. Shorter is faster. Switch from the four selective methods to all seven to include full parsers on the same scale. The separate write concurrency view uses known offsets and shows P90 on the right.
+Bars start at zero and show median latency in milliseconds. Shorter is faster. Each lookup and save chart shows the four selective methods in detail, then all seven methods on a common scale. The [writer comparison](charts/en/m4-writers.png) uses known offsets and reports P90 separately.
 
 Run `./benchmarks/compare.sh strong`. Compare methods within the same task. The suite measures typed output, lookup with patch planning and lookup with saving separately. A single synthetic fixture cannot establish an overall TOML ranking.
 
 ### Contiguous typed output at equal thread counts
+
+![Apple M4, typed Vec from 100 MiB in memory. At ten threads Shiori takes 16.88 ms and partitioned toml-spanner takes 42.95 ms.](charts/en/m4-decode.png)
 
 The [Rayon adapter](../examples/spanner/mod.rs) uses [toml-spanner 1.0.3's own derives](https://docs.rs/toml-spanner/1.0.3/toml_spanner/). The benchmark supplies the partitioning and assumes unambiguous headers in this fixture. Each worker's block owns an arena that lives until the combined result has been consumed. Both methods target 256 KiB blocks, start with resident bytes, validate UTF-8 with simdutf8 and include merging and dropping results. Before timing, we checked the metadata and every field of all 627,991 records against Serde.
 
@@ -48,6 +57,8 @@ On ten threads Shiori was 2.54× as fast as the partitioned adapter and processe
 
 ### Locate and patch by ordinal and key
 
+![Lookup and patch planning for 62 names on M4. Shiori takes 10.74 ms. The two faster fixed-layout searches fail the multiline header test.](charts/en/m4-plan.png)
+
 An [independent script](workload.py) prepares a query file containing only zero-based row numbers and replacement strings. A separate reference holds 62 byte ranges for checking results after timing. Every program starts by opening the file without an index and must find the `name` in each requested `[[record]]`. Lookup ends at patch planning. The save column repeats the full task including cloning, parallel writes of 852 bytes, closing and atomic rename. The script checks all replacements and all unmodified spans.
 
 | Implementation | Lookup ms | Lookup cores | Lookup RSS MiB | With save ms | With save RSS MiB |
@@ -60,6 +71,8 @@ An [independent script](workload.py) prepares a query file containing only zero-
 | C++ toml++ whole | 821.347 | 1.00 | 975.56 | 862.259 | 975.73 |
 | toml_edit whole | 2650.524 | 0.84 | 2960.31 | 3072.196 | 3305.91 |
 
+![Lookup and save on APFS. The four selective methods are shown in detail and on the same scale as three full parsers.](charts/en/m4-save.png)
+
 - [Rust implementations](../examples/locate.rs) share the editor's loader, planner and save backend. Shiori uses `Editor::batch` with the same path resolution as `Document::batch_write`. Each round saves to another file to keep the input unchanged. The editor assumes valid TOML and preserves original spelling.
 - The selective Rust baselines index headers in 512 KiB blocks with the [toml_parser lexer](https://docs.rs/toml_parser/latest/toml_parser/) or `memchr::memmem`, then use toml-spanner on the 62 matching records. Both assume consistent headers, newlines and safe candidate cuts. The lexer can skip strings inside a block. Literal search also requires that strings contain no matching header.
 - The [C++ baseline](baseline.cpp) uses `mmap` and GCD to search for literal headers and single-line names. [toml++ 3.5.2](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.2) locates syntax nodes and makes one forward pass to turn line and column locations into ASCII byte offsets. Both save with `clonefile`, GCD, parallel `pwrite` and rename.
@@ -71,6 +84,8 @@ Each process warmed up once. Chunked decoding and the four selective methods ran
 In the [previous run](m4-strong-first.txt), Shiori took 12.088 ms for lookup and 68.663 ms including save. Between runs we adjusted the toml-spanner adapter to handle the padded fixture with 814 rows and a long trailing comment. Both fixtures matched Serde field by field. The editor stayed unchanged.
 
 ## Initial in-memory parse
+
+![Shiori chunked decoding on M4 drops from 76.90 ms on one thread to 11.95 ms on ten.](charts/en/m4-scale-decode.png)
 
 We loaded the full input and initialized the pool before timing. Timings include UTF-8 handling, decoding, construction and destruction. Shiori targeted 256 KiB and produced 399 blocks on the dense fixture. Generated decoders ran 11 rounds, Shiori's chunked Serde and tree paths ran seven, and other methods ran five.
 
@@ -90,6 +105,8 @@ We loaded the full input and initialized the pool before timing. Timings include
 
 The ten-thread chunked path achieved 6.43× speedup and 8.17 GiB/s. All four typed implementations borrowed strings. We compared metadata and every field with a complete Serde parse before timing. A contiguous Vec requires merging blocks. toml-spanner parses into an arena before mapping to the equivalent native struct and date types.
 
+![Full document tree latency and peak RSS. Single-threaded toml-spanner is fastest at 292.07 ms.](charts/en/m4-tree.png)
+
 | Generic document tree | Threads | Latency ms | Avg. cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: |
 | Shiori Table | 1 | 986.065 | 1.00 | 748.05 |
@@ -100,6 +117,8 @@ The ten-thread chunked path achieved 6.43× speedup and 8.17 GiB/s. All four typ
 Only an explicit request builds a generic tree. Each library uses its own representation and allocator strategy. toml-spanner was fastest here. Shiori skips transient span conversions for the generic tree and preserves absolute spans for user-defined Serde types.
 
 ## Initial file editing
+
+![APFS clone and patch falls from 81.58 ms on one thread to 25.40 ms on ten.](charts/en/m4-scale-clone.png)
 
 The test replaces every 10,000th name with a string of the same length, totaling 62 edits and 852 bytes. Each method opens the source, stages a file on the same filesystem and renames it without `fsync`. A Python script checks all edited and untouched spans after timing. Known-offset methods receive the same original ranges. Lookup methods must find and confirm them.
 
@@ -113,6 +132,8 @@ The test replaces every 10,000th name with a string of the same length, totaling
 | Shiori forced full rewrite | 1 | 2465.694 | 0.01 | 2.53 |
 | Shiori forced full rewrite | 10 | 1869.045 | 0.04 | 8.83 |
 | C++ mmap + writev full rewrite | 1 | 1712.505 | 0.02 | 101.41 |
+
+![Full rewrite on the USB drive takes 2465.69 ms on one thread and 1869.05 ms on ten.](charts/en/m4-scale-rewrite.png)
 
 These clone results come from the second run, which added GCD. Clone methods ran 11 rounds. Shiori on ten threads and single-threaded C++ took 33.302 and 75.432 ms in the first run. Storage varied too much to infer a stable advantage between parallel methods. Cloning writes 852 bytes explicitly, with additional APFS block and metadata operations. Full rewrites ran five rounds with 512 KiB Shiori blocks. Single-threaded C++ was faster on this drive. Shiori gained 1.32× going from one thread to ten and used little CPU.
 
@@ -128,6 +149,8 @@ This earlier Shiori path locates values sequentially with a lexical scan before 
 A separate dense rewrite changed all 627,991 names without changing lengths. Single-threaded `rewrite_to` took 2472.993 ms over five rounds, averaged 0.12 cores and peaked at 2.58 MiB RSS. It buffers one replacement and three 128 KiB windows. The logged `block` setting applies only to parallel save plans.
 
 ## Batch lookup by logical path
+
+![Shiori batch lookup in the M4 scaling run drops from 65.81 ms on one thread to 12.71 ms on ten.](charts/en/m4-scale-lookup.png)
 
 [Raw batch results](m4-batch.txt) · [Driver](batch.sh)
 
@@ -168,3 +191,7 @@ Index construction includes opening the file, finding assignments and filling th
 - The [fixture script](../fixtures/generate.sh) downloads the [SampleTestFiles generator](https://www.sampletestfiles.com/sample-files/toml/100mb/) and runs it with restricted filesystem access in Node. Its streaming branch creates 814 rows followed by padding comments. The dense variant raises the threshold from 32 to 128 MiB to produce the advertised 627,991 rows. Both synthetic fixtures are 100 MiB. The script keeps existing files of the same name.
 - The [comparison driver](compare.sh) downloads the pinned toml++ header and builds the [C++ baseline](baseline.cpp) locally. Pass `strong`, `parse`, `edit`, `clone`, `index` or `dense` for one group. Outputs go in the build directory. Cloning requires a compatible filesystem shared by source and target. Check `cloned` in the logs. The matched clone-and-save comparison requires a macOS volume with cloning support. Other systems can measure lookup and decoding.
 - Run the [Rust decoder](../examples/throughput.rs) and [editor](../examples/patch.rs) independently with `cargo build --release --examples` followed by `./benchmarks/run.sh` for block sizes, padded input, a 64 MiB array and roughly 61 MiB of ordinary tables.
+
+## Regenerate the PNGs
+
+Run `uv run --python 3.13 benchmarks/charts.py` from the repository root. The [plotting script](charts.py) reads the recorded timings and produces both language editions in `benchmarks/charts/` without rerunning the benchmarks. It uses the system fonts on macOS. On Debian, install `fonts-liberation2` and `fonts-noto-cjk`.
