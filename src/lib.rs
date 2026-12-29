@@ -3,11 +3,17 @@
 #![cfg_attr(doctest, doc = include_str!("../readme_zh.md"))]
 #![forbid(unsafe_code)]
 
+// Derived code names the crate by its public path, also in unit tests.
+#[cfg(test)]
+extern crate self as shiori_parse;
+
 mod decode;
+mod inline;
 mod quoted;
 mod row;
 pub mod rows;
 mod split;
+mod value;
 
 pub use row::{RowFamily, TomlRow};
 pub use rows::{RowContext, RowStats, Rows, RowsError};
@@ -18,8 +24,10 @@ pub use toml::{Table, Value, de::Error, value::Datetime};
 
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::decode::{array, rows, tables};
+    pub use crate::decode::{rows, serde_rows, tables};
+    pub use crate::inline::{InlineRows, array, inline};
     pub use crate::row::{Cursor, Field};
+    pub use crate::value::{Fault, Unknown, take_table};
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,7 +47,7 @@ pub struct Stats {
     pub path: Path,
     /// Number of successfully decoded blocks, including the final one.
     pub blocks: usize,
-    /// Blocks parsed using the toml crate, excluding the small document prefix.
+    /// Blocks parsed using the toml crate, excluding metadata outside the selected field.
     pub general_blocks: usize,
 }
 
@@ -76,21 +84,7 @@ impl Parser {
     }
 
     fn decode<'de, T: TomlDecode<'de>>(&self, input: Input<'de>) -> Result<(T, Stats), Error> {
-        if let Some(result) = T::accelerated(input, *self) {
-            return Ok(result);
-        }
-        let doc = match input {
-            Input::Text(s) => toml::from_str(s),
-            Input::Bytes(b) => toml::from_slice(b),
-        }?;
-        Ok((
-            doc,
-            Stats {
-                path: Path::Reference,
-                blocks: 1,
-                general_blocks: 1,
-            },
-        ))
+        T::try_decode(input, *self)
     }
 }
 
@@ -147,6 +141,14 @@ impl<'a> Input<'a> {
         }
     }
 
+    /// Everything before an ASCII boundary.
+    fn until(self, end: usize) -> Self {
+        match self {
+            Self::Text(s) => Self::Text(&s[..end]),
+            Self::Bytes(b) => Self::Bytes(&b[..end]),
+        }
+    }
+
     fn text(self, range: Range<usize>) -> Option<&'a str> {
         match self {
             Self::Text(s) => s.get(range),
@@ -155,10 +157,10 @@ impl<'a> Input<'a> {
     }
 }
 
-/// A root document with an optional parallel decoding plan.
+/// A root document with a decoding plan selected by its type.
 pub trait TomlDecode<'de>: Deserialize<'de> {
     #[doc(hidden)]
-    fn accelerated(input: Input<'de>, parser: Parser) -> Option<(Self, Stats)>;
+    fn try_decode(input: Input<'de>, parser: Parser) -> Result<(Self, Stats), Error>;
 }
 
 /// An ordered collection that keeps each worker's allocation. Converting

@@ -1,5 +1,6 @@
 //! Decode one block of records straight into a consumer.
-use super::{BoxError, Pipeline, RowStats, RowsError, scan::Layout};
+use super::{BoxError, Pipeline, RowStats, RowsError, Shape, scan::Layout};
+use crate::inline;
 use crate::split::Walk;
 use crate::{Input, TomlRow, decode::absolute, row::Cursor};
 use serde::de::Error as _;
@@ -8,7 +9,7 @@ use toml::de::{DeTable, DeValue, Error, ValueDeserializer};
 
 /// Contiguous input whose record boundaries are not known yet.
 #[derive(Clone, Copy)]
-pub(super) struct Window<'a> {
+pub(crate) struct Window<'a> {
     pub input: Input<'a>,
     /// Offset of the window in the whole document.
     pub base: u64,
@@ -31,11 +32,45 @@ pub(super) struct Block {
 
 /// Shared by all workers of one operation.
 pub(super) struct Decoder<'e, P> {
-    pub layout: &'e Layout,
+    pub shape: &'e Shape,
     pub pipeline: &'e P,
 }
 
+/// How far one operation came.
+#[derive(Clone, Copy)]
+pub(super) struct Progress {
+    pub end: usize,
+    /// `end` is after the bracket that closes an inline array.
+    pub closed: bool,
+}
+
 impl<'a> Window<'a> {
+    /// A complete document.
+    pub fn whole(input: Input<'a>) -> Self {
+        Self {
+            input,
+            base: 0,
+            from: 0,
+            last: true,
+            block: 1,
+        }
+    }
+
+    /// The text of a range, without a character that crosses its end or
+    /// anything after the first invalid byte.
+    pub fn valid(&self, range: Range<usize>) -> &'a str {
+        let bytes = self.bytes();
+        let mut end = range.end;
+        while end > range.start && bytes.get(end).is_some_and(|b| b & 0xc0 == 0x80) {
+            end -= 1;
+        }
+        self.input.text(range.start..end).unwrap_or_else(|| {
+            let bytes = &bytes[range.start..end];
+            let valid = std::str::from_utf8(bytes).map_or_else(|e| e.valid_up_to(), str::len);
+            std::str::from_utf8(&bytes[..valid]).unwrap_or_default()
+        })
+    }
+
     pub fn bytes(&self) -> &'a [u8] {
         self.input.bytes()
     }
@@ -64,10 +99,53 @@ impl<P> Decoder<'_, P> {
     /// before an error have been delivered, none after it.
     ///
     /// The generated decoder consumes complete values, including multiline
-    /// arrays, before it accepts the next header. For other syntax, `follow`
-    /// finds the end of the record before the general parser reads it.
+    /// arrays, before it accepts the next header. Only explicit Serde rows
+    /// use `follow` to isolate a record for the general parser.
     pub fn decode<'a>(
         &self,
+        window: &Window<'a>,
+        block: Block,
+        stats: &mut RowStats,
+        mut sink: impl FnMut(P::Item) -> Result<(), BoxError>,
+    ) -> Result<Progress, RowsError>
+    where
+        P: Pipeline<'a>,
+    {
+        match self.shape {
+            Shape::Tables(layout) => {
+                let end = self.tables(layout, window, block, stats, sink)?;
+                Ok(Progress { end, closed: false })
+            }
+            Shape::Inline(_) => {
+                // The end of the document is not a boundary. Going past it
+                // reports a missing bracket.
+                let mut range = block.range;
+                range.end += usize::from(window.last && range.end == window.bytes().len());
+                let read = <P::Row as TomlRow<'a>>::read_inline;
+                let deliver = |row| {
+                    stats.rows += 1;
+                    match self.pipeline.apply(row) {
+                        Some(item) => sink(item).map_err(RowsError::Consumer),
+                        None => Ok(()),
+                    }
+                };
+                let walk = inline::rows(window, range, block.limit, block.closed, read, deliver)?;
+                Ok(match walk {
+                    inline::Walk::Boundary(end) | inline::Walk::End(end) => {
+                        Progress { end, closed: false }
+                    }
+                    inline::Walk::Closed(at) => Progress {
+                        end: at + 1,
+                        closed: true,
+                    },
+                })
+            }
+        }
+    }
+
+    fn tables<'a>(
+        &self,
+        layout: &Layout,
         window: &Window<'a>,
         block: Block,
         stats: &mut RowStats,
@@ -77,83 +155,108 @@ impl<P> Decoder<'_, P> {
         P: Pipeline<'a>,
     {
         let Range { start, end } = block.range;
-        let header = self.layout.header();
+        let header = layout.header();
         let bytes = window.bytes();
         let text = window
             .input
             .text(start..end)
-            .unwrap_or_else(|| self.valid_rows(&bytes[start..end]));
+            .unwrap_or_else(|| valid_rows(layout, &bytes[start..end]));
         let mut at = start;
         let mut deliver = |row| match self.pipeline.apply(row) {
             Some(item) => sink(item).map_err(RowsError::Consumer),
             None => Ok(()),
         };
-        loop {
-            let rest = text.get(at - start..).unwrap_or_default();
-            let mut cursor = Cursor::new(rest);
-            if <P::Row as TomlRow<'a>>::DIRECT && cursor.eat(header).is_some() {
-                let first = at;
-                while let Some((row, next)) = direct::<P::Row>(cursor, header) {
-                    let left = next.map_or(0, |c| c.remaining() + header.len());
-                    at = first + rest.len() - left;
-                    stats.rows += 1;
-                    deliver(row)?;
-                    let Some(next) = next else { break };
-                    cursor = next;
+        if <P::Row as TomlRow<'a>>::DIRECT {
+            let mut cursor = Cursor::new(text);
+            while !cursor.done() {
+                let row_start = start + text.len() - cursor.remaining();
+                if cursor.row_header(header).is_none() {
+                    return Err(RowsError::layout(
+                        window.base + row_start as u64,
+                        "another table follows the rows",
+                    ));
                 }
+                let row = cursor
+                    .line_end()
+                    .and_then(|_| P::Row::read(&mut cursor))
+                    .filter(|_| cursor.end_of_row() == Some(true));
+                let Some(row) = row else {
+                    // In a sequential stream the last candidate can be inside
+                    // a multiline string. Carry the open row to the next read.
+                    if !block.closed
+                        && matches!(
+                            layout.follow(&bytes[..block.limit], row_start, row_start + 1),
+                            Walk::End(_)
+                        )
+                    {
+                        return Ok(row_start);
+                    }
+                    return Err(window.error(
+                        start + text.len() - cursor.remaining(),
+                        Error::custom("invalid or unsupported field in a direct row"),
+                    ));
+                };
+                stats.rows += 1;
+                deliver(row)?;
             }
-            if at >= end {
-                return Ok(at);
+            if text.len() < end - start {
+                // Report the byte of the invalid code unit.
+                window.text(start..end)?;
             }
-            let stop = match self.layout.follow(&bytes[..block.limit], at, at + 1) {
+            return Ok(end);
+        }
+        // Only a row explicitly marked parallel(serde) gets this decoder.
+        while at < end {
+            let stop = match layout.follow(&bytes[..block.limit], at, at + 1) {
                 Walk::Boundary(next) => next,
                 Walk::End(_) if block.closed => block.limit,
                 Walk::End(_) => return Ok(at),
             };
-            self.general(window, at..stop, |row| {
+            general(layout, window, at..stop, |row| {
                 stats.rows += 1;
                 stats.general_rows += 1;
                 deliver(row)
             })?;
             at = stop;
         }
+        Ok(at)
     }
+}
 
-    // With invalid UTF-8 in the block, keep the direct path for the records
-    // before it. The record that contains it fails in the general path.
-    fn valid_rows<'a>(&self, bytes: &'a [u8]) -> &'a str {
-        let valid = std::str::from_utf8(bytes).map_or_else(|e| e.valid_up_to(), str::len);
-        let end = self.layout.last_candidate(&bytes[..valid], 0).unwrap_or(0);
-        std::str::from_utf8(&bytes[..end]).unwrap_or_default()
-    }
+// With invalid UTF-8 in the block, keep the direct path for the records
+// before it. The record that contains it fails before delivery.
+fn valid_rows<'a>(layout: &Layout, bytes: &'a [u8]) -> &'a str {
+    let valid = std::str::from_utf8(bytes).map_or_else(|e| e.valid_up_to(), str::len);
+    let end = layout.last_candidate(&bytes[..valid], 0).unwrap_or(0);
+    std::str::from_utf8(&bytes[..end]).unwrap_or_default()
+}
 
-    // Uncommon spellings such as `[[ name ]]` can put several records into
-    // one fragment. Each is still delivered before the next is converted.
-    fn general<'a, R: TomlRow<'a>>(
-        &self,
-        window: &Window<'a>,
-        range: Range<usize>,
-        deliver: impl FnMut(R) -> Result<(), RowsError>,
-    ) -> Result<(), RowsError> {
-        let start = range.start;
-        let table = DeTable::parse(window.text(range)?).map_err(|e| window.error(start, e))?;
-        let mut rows = None;
-        for (key, value) in table.into_inner() {
-            if key.get_ref() != self.layout.name() {
-                return Err(RowsError::layout(
-                    window.base + (start + key.span().start) as u64,
-                    "another table follows the rows",
-                ));
-            }
-            rows = Some(value.into_inner());
+// Uncommon spellings such as `[[ name ]]` can put several records into
+// one fragment. Each is still delivered before the next is converted.
+fn general<'a, R: TomlRow<'a>>(
+    layout: &Layout,
+    window: &Window<'a>,
+    range: Range<usize>,
+    deliver: impl FnMut(R) -> Result<(), RowsError>,
+) -> Result<(), RowsError> {
+    let start = range.start;
+    let table = DeTable::parse(window.text(range)?).map_err(|e| window.error(start, e))?;
+    let mut rows = None;
+    for (key, value) in table.into_inner() {
+        if key.get_ref() != layout.name() {
+            return Err(RowsError::layout(
+                window.base + (start + key.span().start) as u64,
+                "another table follows the rows",
+            ));
         }
-        each_row(window, rows, start, deliver)
+        rows = Some(value.into_inner());
     }
+    each_row(window, rows, start, deliver)
 }
 
 /// Convert already parsed records one by one. `at` is the position of the
 /// parsed text in the window.
-pub(super) fn each_row<'a, R: TomlRow<'a>>(
+fn each_row<'a, R: TomlRow<'a>>(
     window: &Window<'a>,
     rows: Option<DeValue<'a>>,
     at: usize,
@@ -170,8 +273,7 @@ pub(super) fn each_row<'a, R: TomlRow<'a>>(
         }
     };
     let origin = window.base + at as u64;
-    // Generated decoders have no field type that can observe a span.
-    let rebase = (!R::DIRECT && origin != 0)
+    let rebase = (origin != 0)
         .then(|| usize::try_from(origin).ok())
         .flatten();
     for row in rows {
@@ -191,18 +293,4 @@ pub(super) fn each_row<'a, R: TomlRow<'a>>(
         deliver(row)?;
     }
     Ok(())
-}
-
-/// Read the fields after a header. A record counts only if another header or
-/// the end of the block follows it. Returns the position after that header.
-#[inline]
-fn direct<'a, R: TomlRow<'a>>(mut c: Cursor<'a>, header: &str) -> Option<(R, Option<Cursor<'a>>)> {
-    c.line_end()?;
-    let row = R::read(&mut c)?;
-    c.end_of_row()?;
-    if c.done() {
-        return Some((row, None));
-    }
-    c.eat(header)?;
-    Some((row, Some(c)))
 }

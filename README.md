@@ -10,7 +10,7 @@ Shiori parses and edits large TOML files on multiple CPU cores. Decode records s
 
 ```toml
 [dependencies]
-shiori-parse = "0.2"
+shiori-parse = "0.3"
 serde = { version = "1", features = ["derive"] }
 shiori-edit = "0.2"
 ```
@@ -23,7 +23,7 @@ To migrate from `par-toml` 0.2, replace the dependency with `shiori-parse` and c
 
 | Task | API | Memory use |
 | --- | --- | --- |
-| Filter, aggregate or visit records | `Parser::stream`, `Parser::rows` | Borrow each row without keeping the whole document |
+| Filter, aggregate or visit records | `Parser::stream`, `Parser::rows`, `Parser::inline_stream`, `Parser::inline_rows` | Borrow each row without keeping the whole document |
 | Decode typed records | `shiori-parse` with `TomlDecode` and `TomlRow` | Workers borrow from a byte slice or string |
 | Edit several paths in one pass | `Document::batch_write` or `Batch::set` | Tracks requested paths and a sparse index for repeated rows |
 | Patch text or export a slice | `Editor` and `Plan` | Reads on demand and keeps patches and bounded buffers |
@@ -65,7 +65,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `Chunks<Route<'a>>` keeps each worker's allocation and iterates in source order. Use `Vec<Route<'a>>` to merge the blocks into one contiguous allocation. Use `&str` when every value can borrow from the input. Use `String` to own the decoded text, or `#[serde(borrow)]` with `std::borrow::Cow<'a, str>` to borrow plain text and allocate when unescaping requires it.
 
-Use `shiori_parse::from_str::<Config>(text)` or `shiori_parse::from_slice::<Config>(bytes)` when you only need the decoded value. For a dynamic schema, request `shiori_parse::Table` or `shiori_parse::Value`. To control concurrency, create a reusable pool with `rayon::ThreadPoolBuilder` and call the parser inside `pool.install`. Shiori leaves the global pool unchanged.
+Use `shiori_parse::from_str::<Config>(text)` or `shiori_parse::from_slice::<Config>(bytes)` when you only need the decoded value. For a dynamic schema, explicitly request the full grammar with `shiori_parse::Table` or `shiori_parse::Value`. Large homogeneous table arrays can use independent blocks. Other dynamic layouts use one document-wide parse. To control concurrency, create a reusable pool with `rayon::ThreadPoolBuilder` and call the parser inside `pool.install`. Shiori leaves the global pool unchanged.
+
+## Inline tables inside an array
+
+Use `inline_rows::<Rule>("Rule.rules", bytes)` for a slice or `inline_stream::<Rule>("Rule.rules", reader)` for a bounded reader. Both accept the same filters, folds and ordered callbacks as `rows`. For those calls you only need the row type. To return a complete document, derive `TomlDecode` on both the section and the root.
+
+```rust
+use serde::Deserialize;
+use shiori_parse::{Parser, Path, TomlDecode, TomlRow};
+use std::borrow::Cow;
+
+#[derive(Deserialize, TomlRow)]
+struct Rule<'a> {
+    #[serde(borrow)]
+    pattern: Cow<'a, str>,
+    ports: [u16; 2],
+}
+
+#[derive(Deserialize, TomlDecode)]
+struct Section<'a> {
+    #[serde(borrow)]
+    #[parallel(inline)]
+    rules: Vec<Rule<'a>>,
+}
+
+#[derive(Deserialize, TomlDecode)]
+struct Config<'a> {
+    #[serde(rename = "Rule", borrow)]
+    #[parallel(section)]
+    rule: Section<'a>,
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let source = r#"
+[Rule]
+rules = [
+    { pattern = 'example.org', ports = [80, 443] },
+    { ports = [8080, 8443], pattern = "a\\b}, {c" },
+]
+"#;
+    let parser = Parser::default();
+    let (doc, stats) = parser.parse_str::<Config>(source)?;
+    assert_eq!(stats.path, Path::Direct);
+    assert_eq!(doc.rule.rules[1].pattern, r"a\b}, {c");
+
+    let count = parser.inline_stream::<Rule>("Rule.rules", source.as_bytes())
+        .filter(|rule| rule.ports.contains(&443))
+        .count()?;
+    assert_eq!(count, 1);
+    Ok(())
+}
+```
+
+The path `Rule.rules` names a table and an array key. Use bare path segments separated by dots. The input may quote those keys. Add another `#[parallel(section)]` level for a deeper path. A row can itself contain nested `TomlRow` values or arrays of them. Use `Chunks<Rule<'a>>` to keep each worker's allocation.
+
+- `parse_slice` and `parse_str` decode the selected array and keep the rest of the document. Workers decode from candidate row starts and keep a block only when its start agrees with the preceding block. A mismatch costs a local rescan with the same decoder.
+- `inline_rows` proves boundaries and checks surrounding metadata before the first callback. It accepts fields and tables after the array.
+- `inline_stream` overlaps reads and decoding. The first window must reach the opening bracket. Only whitespace and comments may follow the array. A bad suffix can be reported after earlier callbacks have run.
+
+The selected array must exist even with `#[serde(default)]`. An array of sections such as `[[Rule]]` or an enclosing value like `Rule = { rules = [...] }` is unsupported. Give a nested row its own inline table value, such as `limits = { max = 4 }`. Dotted assignments into a typed row field are rejected. Fixed arrays require exactly the declared number of elements.
 
 ## Commit a batch of edits
 
@@ -145,11 +204,11 @@ The first pipeline prints `0 alpha`. `ctx.batch_offset` is the start of the inpu
 
 Choose the order explicitly at the terminal call. `for_each_ordered` runs the callback on the calling thread in file order. Workers can still decode, filter and map concurrently. Keep side effects in the final callback. Capturing read-only configuration is fine. A lock or shared atomic update per record can limit scaling.
 
-The stream lends records for the duration of a callback. Stream metadata must own its data. With `rows`, both the metadata and the results can keep references into the original input. For nested tables or custom Serde behavior, add `#[parallel(serde)]` to the row type alongside `#[derive(Deserialize, TomlRow)]`.
+The stream lends records for the duration of a callback. Stream metadata must own its data. With `rows`, both the metadata and the results can keep references into the original input. For subtables of `[[name]]` records or custom Serde behavior, add `#[parallel(serde)]` to the row type alongside `#[derive(Deserialize, TomlRow)]`.
 
-**Migrating from 0.1.** Replace `Editor::for_each_row_batch` and the inner parse loop with `parser.stream::<Item>("item", editor.reader())`. Pass `std::fs::File::open(path)?` directly if you only need parsing. Use `parse_slice` or `parse_str` to keep a complete document or handle mixed layouts.
+**Migrating from 0.1.** Replace `Editor::for_each_row_batch` and the inner parse loop with `parser.stream::<Item>("item", editor.reader())`. Pass `std::fs::File::open(path)?` directly if you only need parsing. Use `parse_slice` or `parse_str` to keep a complete document.
 
-The streaming layout is an optional prefix followed by records of a single top-level table array. Prefer conventional `[[item]]` headers at the start of a line. Reads alternate between two windows of 8 MiB each by default. Set `batch_bytes` large enough for the metadata plus the first header and for each record with its trailing comments. An error cannot undo earlier callbacks. Parallel consumers may have already processed later rows. [Row benchmarks](benchmarks/README.md#decode-filter-and-count) compare ordered output, parallel consumers and reductions with the previous loop.
+The streaming layout is an optional prefix followed by records of a single top-level table array. Start the first `[[item]]` header at the beginning of a line. Reads alternate between two windows of 8 MiB each by default. Set `batch_bytes` large enough for the metadata plus the first header and for each record with its trailing comments. An error cannot undo earlier callbacks. Parallel consumers may have already processed later rows. [Row benchmarks](benchmarks/README.md#decode-filter-and-count) compare ordered output, parallel consumers and reductions with the previous loop.
 
 ## Patch a file by byte range
 
@@ -178,24 +237,33 @@ Use `find` for a single lookup, or supply a byte range directly if you already k
 
 | Attribute | Field type | Layout used by the parallel path |
 | --- | --- | --- |
+| `#[parallel(section)]` → `#[parallel(inline)]` | Section with a `Vec<T>` or `Chunks<T>` | `[Rule]` followed by `rules = [{ ... }, ...]` |
 | `#[parallel(rows)]` | `Vec<T>` or `Chunks<T>` with `TomlRow` | A trailing sequence such as `[[routes]]`. Workers fill structs directly |
 | `#[parallel(serde_rows)]` | The same containers with `Deserialize + Send` rows | The full TOML grammar per block, including subtables such as `[routes.options]` |
-| `#[parallel(array)]` | `Vec<T>` or `Chunks<T>` | A final root array on one or more lines, split at commas |
-| `#[parallel(tables)]` | `BTreeMap<String, T>` | Trailing subtables such as `[group.name]`. Key collisions trigger a fallback |
+| `#[parallel(array)]` | `Vec<T>` or `Chunks<T>` | A root array, partitioned only at outer element boundaries |
+| `#[parallel(tables)]` | `BTreeMap<String, T>` | Trailing subtables such as `[group.name]`. Each child must belong to one block. Conflicts return an error |
 
-Choose one field on the root struct. Serde decodes the preceding metadata. The parser looks for a conventional, bare-key header at the start of a line within a 1 MiB probe. Interleaved keys, long values that cross block boundaries and other layouts can trigger a full `toml::from_slice` or `toml::from_str` parse. That can increase both latency and peak memory.
+**Migrating from 0.2.** Generated row and array decoders now return an error on an unsupported layout or value. They never retry a record, a block or the document with the general parser. Use canonical `[[name]]` headers at the start of a line. A sequence of `[[name]]` rows must be the final field. The first header must fit in the first MiB of a typed document or the first window of a stream. For direct plans, Serde still handles metadata outside the selected field. Explicit `serde_rows` and `tables` plans always use the general grammar for each block. They return errors on mixed layouts and conflicting keys. For arbitrary document layouts, select `toml::from_str` or `toml::from_slice` explicitly.
 
-For named fields, `TomlRow` supports `rename`, `default`, `borrow`, `Option`, booleans, common integer and floating-point types, strings, local dates, fixed arrays and `Vec`. It first matches `key = value` in declaration order. Generated field dispatch handles out-of-order and quoted keys. Unusual numbers, nested tables and custom Serde behavior can still require the general parser. Use `#[parallel(serde)]` on a row or `#[parallel(serde_rows)]` on the root field to select it explicitly.
+`TomlRow` supports `rename`, `default`, `borrow`, `Option`, booleans, integers, floats, strings, dates and times, fixed arrays and `Vec`. Generated code checks keys in declaration order first, then dispatches by key for other orders or quoted names. For custom Serde behavior on `[[name]]` records, choose `#[parallel(serde)]` on the row or `#[parallel(serde_rows)]` on the root field.
 
 ## String decoding and synchronization
 
 - Generated decoders handle all four [TOML 1.1 string forms](https://toml.io/en/v1.1.0#string) directly. Each worker uses [cuJSON's escaped-quote idea](https://github.com/AutomataLab/cuJSON/blob/master/cujson/parse_standard_json.cu#L692-L750) to distinguish quotes from escaped data. A local bitmap covers 16 bytes, with one bit carried into the next word. Shiori decodes Unicode scalars and multiline continuations in the same pass. Literal strings preserve backslashes.
 - Records and flat string arrays share boundary checks. Workers propose independent cuts and verify them before delivering rows. A header or comma inside a string cannot split a value. There is no document-wide character bitmap or per-row synchronization in the decoder. Ordered callbacks coordinate once per block of results. Unordered consumers and reductions consume rows inside the decoding loop.
-- The default target is 256 KiB, configurable with `Parser::default().block_bytes(n)`. STREAM can use smaller tasks within a window. Workers validate byte input with `simdutf8`. A document prefix must be complete and cannot define the selected array. Each record block belongs to the same top-level array of tables.
-- Ordinary tables and numeric arrays allow up to eight local retries at uncertain cuts. Comments in root arrays or overlapping table subtrees can require a full parse. Keep custom deserializers free of side effects because decoding can be retried before delivery.
-- Check `RowStats::general_rows` after visiting rows. For complete documents, `Stats::path` reports `Direct`, `BlockParser`, `Tables` or `Reference`. A valid escape alone never sends a supported string field to the general parser. Malformed input can still use it for diagnostics.
+- The default target is 256 KiB, configurable with `Parser::default().block_bytes(n)`. STREAM can use smaller tasks within a window. Workers validate byte input with `simdutf8`. A document prefix must be complete and cannot define the selected array. For `[[name]]` input, all record blocks belong to the same top-level array of tables.
+- The scanner checks multiline delimiters by intersecting the quote mask with two shifted copies. Lookup tables decode short escapes and hexadecimal digits. Unicode scalar checks and multiline continuations still require validation.
+- A successful direct decode reports `Stats::path == Path::Direct` and zero `general_blocks`. Direct row consumers report zero `general_rows`. These counters exclude metadata outside the selected array.
 
 ## Measurements
+
+### Shiori 0.3 · Inline tables in Rule.rules
+
+On Apple M4 with ten workers, decoding **64 MiB** of locked input into a contiguous `Vec` took **8.92 ms** with plain strings and **17.13 ms** with escapes in every row. A toml-spanner + Rayon adapter took 22.89 and 23.31 ms respectively. At four workers the adapter was faster on the escaped fixture, 32.30 ms against Shiori's 34.25 ms. Both return the same typed fields.
+
+![Latency and CPU use at one, four and ten workers for plain and escaped inline tables.](benchmarks/charts/en/m4-inline.png)
+
+For filtering and counting, STREAM used **19.05 and 19.16 MiB** peak RSS respectively, including two 8 MiB read windows. [Filtering latency and memory](benchmarks/charts/en/m4-inline-count.png) · [Method, limitations and research](benchmarks/README.md#inline-tables-in-rulerules) · [Raw samples](benchmarks/m4-inline.txt)
 
 ### Shiori 0.2 · Row consumption on Apple M4
 
@@ -247,7 +315,7 @@ cargo test --locked --workspace --release
 cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
 
-The tests use the TOML 1.1 [toml-test](https://github.com/toml-lang/toml-test) corpus via `toml-test-data`. They compare 218 valid documents with the Serde result from `toml`, and compare errors and byte spans on 494 invalid documents. All 280 extracted string literals stay on the direct path in typed documents, in-memory rows and streams. Tests exhaust all 65,536 backslash masks with both possible incoming carry bits. Editor tests cover 696 values, their starting lines and preservation of the original bytes. Invalid-input tests cover lossless reads and retaining the previous destination on validation failure.
+The tests use the TOML 1.1 [toml-test](https://github.com/toml-lang/toml-test) corpus via `toml-test-data`. Dynamic document tests compare 218 valid documents with the Serde result from `toml`, and compare errors and byte spans on 494 invalid documents. All 280 extracted string literals stay on the direct path for both `[[row]]` and inline arrays, in typed documents, in-memory callbacks and streams. Tests exhaust all 65,536 backslash masks with both possible incoming carry bits. Editor tests cover 696 values, their starting lines and preservation of the original bytes. Invalid-input tests cover lossless reads and retaining the previous destination on validation failure.
 
 The following optional commands run from the repository root. Builds and tests never run these scripts or download sample files.
 

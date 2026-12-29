@@ -38,7 +38,9 @@ fn main() -> Result<(), shiori_parse::Error> {
 - For `rows`, derive `TomlRow` and `Deserialize` on each row type. The generated decoder matches bare keys and their quoted spellings. String escapes are decoded directly into supported fields.
 - For custom Serde behavior or nested rows, use `serde_rows` and derive only `Deserialize` on the row. The parser then invokes Serde for each block.
 
-See the [parser guide](https://docs.rs/shiori-parse/latest/shiori_parse/) for borrowing, fallback behavior and examples.
+For `[Rule]` with `rules = [{ ... }, ...]`, use `parser.inline_rows::<Rule>("Rule.rules", bytes)` or `parser.inline_stream::<Rule>("Rule.rules", reader)`. To keep the document, mark its section with `#[parallel(section)]` and the array inside with `#[parallel(inline)]`. In 0.3, direct decoders return errors for unsupported input without retrying through Serde.
+
+See the [parser guide](https://docs.rs/shiori-parse/latest/shiori_parse/) for borrowing, supported layouts and examples.
 
 ## License
 

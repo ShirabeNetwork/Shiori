@@ -4,11 +4,52 @@
 
 | 实验 | 延迟图（PNG） |
 | --- | --- |
+| M4 内联表数组与锁页输入 | [强类型 Vec](charts/zh/m4-inline.png) · [筛选计数](charts/zh/m4-inline-count.png) |
 | M4 逐行处理 | [筛选计数](charts/zh/m4-rows.png) · [线程扩展](charts/zh/m4-scale-rows.png) · [转义字符串](charts/zh/m4-escapes.png) |
 | 文件加载 | [解码](charts/zh/modes-decode.png) · [单线程定位](charts/zh/modes-lookup-1.png) · [4 线程定位](charts/zh/modes-lookup-4.png) · [保存](charts/zh/modes-save.png) |
 | Linux 锁页 | [解码](charts/zh/linux-decode.png) · [定位](charts/zh/linux-lookup.png) · [内存输出](charts/zh/linux-output.png) · [ext4 与 tmpfs](charts/zh/linux-files.png) |
 | M4 基线对照 | [强类型 Vec](charts/zh/m4-decode.png) · [文档树](charts/zh/m4-tree.png) · [定位](charts/zh/m4-plan.png) · [保存](charts/zh/m4-save.png) · [写入并发度](charts/zh/m4-writers.png) |
 | M4 线程扩展 | [解码](charts/zh/m4-scale-decode.png) · [定位](charts/zh/m4-scale-lookup.png) · [克隆并修改](charts/zh/m4-scale-clone.png) · [整份重写](charts/zh/m4-scale-rewrite.png) |
+
+## Rule.rules 内联表数组
+
+[原始记录](m4-inline.txt) · [样本生成和测试脚本](inline.py) · [计时代码](../examples/inline.rs) · [分块算法](../src/inline.rs) · [转义位图](../src/quoted.rs)
+
+Shiori 0.3 解码 `[Rule]` 下的 `rules = [{ ... }, ...]`。两份合成样本均为 64 MiB。普通样本有 624,206 条记录，转义样本有 534,939 条较长的记录。后者每条都含有引号、反斜杠、Unicode 转义、制表符转义，以及字符串中容易被误判为边界的 `}, {#]`。每条都包含一个整数、两个字符串、双元素端口数组和一个布尔值。两份样本行数不同，适合在同一份输入上横向比较实现。
+
+![1、4、10 个线程解码到连续 Vec 的耗时和平均用核数](charts/zh/m4-inline.png)
+
+| 输出和实现 | 普通，1 / 4 / 10 线程（ms） | 逐条转义，1 / 4 / 10 线程（ms） |
+| --- | ---: | ---: |
+| Shiori `Vec` | 48.136 / 13.916 / 8.920 | 71.085 / 34.245 / 17.129 |
+| toml-spanner + Rayon `Vec` | 107.937 / 31.437 / 22.890 | 109.126 / 32.295 / 23.306 |
+| toml-spanner 整份解析 | 111.397 / — / — | 106.221 / — / — |
+| toml + Serde 整份解析 | 733.099 / — / — | 684.773 / — / — |
+| Shiori FULL 筛选计数 | 77.399 / 20.683 / 11.925 | 98.695 / 27.735 / 18.584 |
+| Shiori STREAM 筛选计数 | 49.225 / 22.509 / 13.658 | 73.280 / 30.248 / 21.488 |
+
+**线程扩展。** Shiori 解码到 `Vec` 时，10 线程相对单线程加速 5.40 倍和 4.15 倍，平均使用 8.36 核和 6.45 核。与 10 线程 Rayon 适配器相比，速度分别为它的 2.57 倍和 1.36 倍。4 线程转义样本上，适配器快了 1.95 ms。10 线程 Shiori 的进程峰值 RSS 分别为 162.30 和 180.73 MiB，适配器为 757.22 和 737.73 MiB，均包括锁页输入和存活的结果。
+
+**可比性。** 四种解码方式都按原文顺序生成相同 Rust 行类型的连续向量。计时包含 UTF-8 校验、内存分配、合并和结果释放。Shiori 通过 `Cow<str>` 借用普通字符串并持有转义后的文本。[toml-spanner 1.0.3](https://docs.rs/crate/toml-spanner/1.0.3/source/src/parser.rs) 可以从 arena 借用解码后的字符串。其并行适配器已知样本每行一条记录，按约 256 KiB 切块，复制每块并补上表头和右方括号，使其成为独立文档。子文档和 arena 一直保留到用完合并结果。复制成本计入耗时，单文档版本则直接使用原始缓冲区。按换行切块不适用于任意多行 TOML。计时前以 `toml` 1.2.3 + Serde 为参照，逐字段、逐行核对两种原生向量解码、并行适配器以及 Shiori 内存和流式回调。
+
+![三种线程数下锁页内存和热缓存文件筛选计数的延迟与峰值 RSS](charts/zh/m4-inline-count.png)
+
+**无向量筛选。** 筛选已启用且 `action = "allow"` 的规则，分别命中 332,909 和 285,301 条。10 线程 FULL 平均使用 9.53 和 8.76 核。STREAM 使用 9.26 和 8.57 核，峰值 RSS 为 19.05 和 19.16 MiB。内存切片在回调前先找出数组末尾，验证前后元数据。这个额外扫描会让单线程切片慢于单线程流式处理。流式输入可以边读边解码，最后再检查后缀。两种方式交给通用解析器的记录数均为零。
+
+**计时方式。** Apple M4，10 个 CPU 核心，16 GiB 内存，Rust 1.95.0 release 构建。内存测试先把全部输入读入匿名内存，锁页成功后再预热。锁页失败会中止测试。STREAM 每次重新打开热缓存文件，用两个 8 MiB 窗口重叠读取和解码。每种并行配置启动三个独立进程，轮换测试顺序。每个进程预热一次、计时七次，图中采用三个进程各自中位数的中位数。用核数取对应调用的进程 CPU 时间除以实际耗时，RSS 取该进程的峰值。两个单文档参照各用一个进程，预热一次、计时三次。
+
+**如何确定边界。** [TOML 1.1](https://toml.io/en/v1.1.0#inline-table) 允许内联表跨行，单凭换行、逗号或大括号都无法确定边界。借鉴 [Pison](https://www.vldb.org/pvldb/vol14/p694-zhao.pdf) 跨块验证起始状态的思路，强类型数组让各块先并行解码，只有起点和前块实际终点相符的结果才会被采用。猜错的片段仍用同一解码器重读。保序和并行回调都先确认边界再执行用户代码。线程之间无需逐行同步。前缀定位、边界核对和收集为连续向量仍有串行工作。
+
+局部引号和转义位图借鉴了 [simdjson](https://arxiv.org/abs/1902.08318) 和 [cuJSON](https://github.com/AutomataLab/cuJSON)。每 16 字节传递一位转义状态，平移并求交引号位图来识别多行结束符。短转义和十六进制数字查表解码，Unicode 范围校验、无效输入和续行仍需要条件判断。[Mison](https://www.microsoft.com/en-us/research/wp-content/uploads/2017/05/mison-vldb17.pdf) 使用字段预测。Shiori 的派生宏在编译期按声明顺序预测，遇到其他排列再按键名分派剩余字段。
+
+下列命令在仓库根目录执行，适用于能锁定 64 MiB 内存的 macOS 或 Linux。省略 `SHIORI_MLOCK` 可测未锁页条件。Python 脚本会在本地生成临时样本。
+
+```sh
+cargo build --release --example inline --locked
+SHIORI_MLOCK=1 python3 -B benchmarks/inline.py
+```
+
+以下各节记录先前版本的其他样本和实验。
 
 ## 解码、筛选并统计记录
 

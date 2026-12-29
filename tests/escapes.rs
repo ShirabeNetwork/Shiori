@@ -14,12 +14,19 @@ struct Strings {
     row: Vec<Row>,
 }
 
+#[derive(TomlDecode, Deserialize, Debug, PartialEq)]
+struct Inline {
+    #[parallel(inline)]
+    values: Vec<Row>,
+}
+
 #[test]
 fn official_string_literals_inside_typed_rows() {
     let files: BTreeSet<_> = toml_test_data::version("1.1.0").collect();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("input");
     let mut input = String::new();
+    let mut inline = String::from("values = [");
     for case in toml_test_data::valid().filter(|v| files.contains(v.name())) {
         let bytes = case.fixture();
         fs::write(&path, bytes).unwrap();
@@ -29,20 +36,47 @@ fn official_string_literals_inside_typed_rows() {
                 let raw = &bytes[a.value.start as usize..a.value.end as usize];
                 if matches!(raw.first(), Some(b'\'' | b'"')) {
                     input.push_str("[[row]]\nvalue = ");
-                    input.push_str(std::str::from_utf8(raw).unwrap());
+                    let literal = std::str::from_utf8(raw).unwrap();
+                    input.push_str(literal);
+                    inline.push_str("{value=");
+                    inline.push_str(literal);
+                    inline.push_str("},");
                     input.push('\n');
                 }
                 ControlFlow::Continue(())
             })
             .unwrap();
     }
+    inline.push(']');
     let reference = toml::from_str::<Strings>(&input).unwrap();
     assert!(reference.row.len() > 100);
+    assert_eq!(
+        toml::from_str::<Inline>(&inline).unwrap().values,
+        reference.row
+    );
     for size in [1, 7, 37, 64, 256, 4096] {
         let parser = Parser::default().block_bytes(size);
         let (actual, stats) = parser.parse_slice::<Strings>(input.as_bytes()).unwrap();
         assert_eq!(actual, reference);
         assert_eq!(stats.path, shiori_parse::Path::Direct, "block size {size}");
+        let (actual, stats) = parser.parse_slice::<Inline>(inline.as_bytes()).unwrap();
+        assert_eq!(actual.values, reference.row);
+        assert_eq!(stats.general_blocks, 0);
+        let mut next = reference.row.iter();
+        let stats = parser
+            .inline_rows::<Row>("values", &inline)
+            .for_each_ordered(|_, row| assert_eq!(Some(&row), next.next()))
+            .unwrap();
+        assert!(next.next().is_none());
+        assert_eq!(stats.general_rows, 0);
+        let mut next = reference.row.iter();
+        let stats = parser
+            .inline_stream::<Row>("values", inline.as_bytes())
+            .batch_bytes(4096)
+            .for_each_ordered(|_, row| assert_eq!(Some(&row), next.next()))
+            .unwrap();
+        assert!(next.next().is_none());
+        assert_eq!(stats.general_rows, 0);
         // A bad boundary must not make a consumer observe even one
         // speculative record. Compare at the point of delivery.
         let mut next = reference.row.iter();
@@ -126,7 +160,7 @@ fn escapes_and_multiline_delimiters_cross_word_and_window_edges() {
 }
 
 #[test]
-fn invalid_escape_reports_the_reference_position_before_delivery() {
+fn invalid_escape_stops_in_the_failing_row_before_delivery() {
     for escape in [
         r"\0",
         r"\a",
@@ -158,8 +192,34 @@ fn invalid_escape_reports_the_reference_position_before_delivery() {
             let expected = toml::from_str::<Strings>(&input).unwrap_err();
             let parser = Parser::default().block_bytes(64);
             let actual = parser.parse_str::<Strings>(&input).unwrap_err();
-            assert_eq!(actual.span(), expected.span(), "{escape:?}");
-            assert_eq!(actual.message(), expected.message());
+            let inline = format!(
+                "values=[{{value='ok'}},{{value={quotes}a{escape}{quotes}}},{{value='late'}}]"
+            );
+            assert!(toml::from_str::<Inline>(&inline).is_err());
+            assert!(parser.parse_str::<Inline>(&inline).is_err());
+            assert!(
+                parser
+                    .inline_rows::<Row>("values", &inline)
+                    .count()
+                    .is_err()
+            );
+            let mut delivered = 0;
+            let result = parser
+                .inline_stream::<Row>("values", inline.as_bytes())
+                .batch_bytes(32)
+                .for_each_ordered(|_, row| {
+                    assert_eq!(row.value, "ok");
+                    delivered += 1;
+                });
+            assert!(result.is_err());
+            assert_eq!(delivered, 1);
+            let start = 13 * base.len();
+            let bad_row = start..input.len() - base.len();
+            assert!(expected.span().unwrap().start >= start);
+            assert!(
+                bad_row.contains(&actual.span().unwrap().start),
+                "{escape:?}"
+            );
             let mut seen = 0;
             let error = parser
                 .stream::<Row>("row", input.as_bytes())
@@ -173,7 +233,7 @@ fn invalid_escape_reports_the_reference_position_before_delivery() {
                 panic!("{error}")
             };
             assert_eq!(seen, 13);
-            assert_eq!(offset, expected.span().unwrap().start as u64, "{escape:?}");
+            assert!(bad_row.contains(&(offset as usize)), "{escape:?}");
         }
     }
 }

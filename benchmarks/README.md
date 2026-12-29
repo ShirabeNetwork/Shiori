@@ -4,11 +4,52 @@
 
 | Experiment | Latency charts (PNG) |
 | --- | --- |
+| M4 inline tables, locked input | [Typed Vec](charts/en/m4-inline.png) · [Filter and count](charts/en/m4-inline-count.png) |
 | M4 row processing | [Filter and count](charts/en/m4-rows.png) · [Thread scaling](charts/en/m4-scale-rows.png) · [Escaped strings](charts/en/m4-escapes.png) |
 | File loading | [Decode](charts/en/modes-decode.png) · [Lookup, 1 thread](charts/en/modes-lookup-1.png) · [Lookup, 4 threads](charts/en/modes-lookup-4.png) · [Save](charts/en/modes-save.png) |
 | Linux, locked pages | [Decode](charts/en/linux-decode.png) · [Lookup](charts/en/linux-lookup.png) · [Memory output](charts/en/linux-output.png) · [ext4 and tmpfs](charts/en/linux-files.png) |
 | M4 baselines | [Typed Vec](charts/en/m4-decode.png) · [Document tree](charts/en/m4-tree.png) · [Lookup](charts/en/m4-plan.png) · [Save](charts/en/m4-save.png) · [Write concurrency](charts/en/m4-writers.png) |
 | M4 thread scaling | [Decode](charts/en/m4-scale-decode.png) · [Lookup](charts/en/m4-scale-lookup.png) · [Clone and patch](charts/en/m4-scale-clone.png) · [Full rewrite](charts/en/m4-scale-rewrite.png) |
+
+## Inline tables in Rule.rules
+
+[Raw samples](m4-inline.txt) · [Fixture generator and driver](inline.py) · [Timed Rust code](../examples/inline.rs) · [Block boundaries](../src/inline.rs) · [Escape masks](../src/quoted.rs)
+
+Shiori 0.3 decodes the array in `[Rule]` followed by `rules = [{ ... }, ...]`. Both generated files are exactly 64 MiB. The plain file has 624,206 rows. The escaped file has 534,939 longer rows, each with a quote, a backslash, a Unicode escape, a tab escape and the misleading substring `}, {#]` inside a string. Every row includes an integer, two string fields, a two-element port array and a boolean. Compare implementations within a file because row counts differ.
+
+![Elapsed time and average CPU use for a contiguous Vec on one, four and ten workers.](charts/en/m4-inline.png)
+
+| Output and implementation | Plain, 1 / 4 / 10 workers (ms) | Escaped, 1 / 4 / 10 workers (ms) |
+| --- | ---: | ---: |
+| Shiori `Vec` | 48.136 / 13.916 / 8.920 | 71.085 / 34.245 / 17.129 |
+| toml-spanner + Rayon `Vec` | 107.937 / 31.437 / 22.890 | 109.126 / 32.295 / 23.306 |
+| toml-spanner, one document | 111.397 / — / — | 106.221 / — / — |
+| toml + Serde, one document | 733.099 / — / — | 684.773 / — / — |
+| Shiori FULL filter and count | 77.399 / 20.683 / 11.925 | 98.695 / 27.735 / 18.584 |
+| Shiori STREAM filter and count | 49.225 / 22.509 / 13.658 | 73.280 / 30.248 / 21.488 |
+
+**Scaling.** Ten workers reduced Shiori's `Vec` latency by a factor of 5.40 on plain input and 4.15 on escaped input, using 8.36 and 6.45 cores on average. The corresponding ratios against the ten-worker Rayon adapter were 2.57 and 1.36. With four workers the adapter won the escaped case by 1.95 ms. The two ten-worker Shiori processes peaked at 162.30 and 180.73 MiB RSS, versus 757.22 and 737.73 MiB for the adapter. These figures include the locked input and all live result storage.
+
+**Comparable work.** All four decoders return a contiguous vector of the same Rust row type in source order. The timed operation includes UTF-8 validation, allocation, merging and dropping results. Shiori borrows unescaped patterns and owns escaped `Cow<str>` values. [toml-spanner 1.0.3](https://docs.rs/crate/toml-spanner/1.0.3/source/src/parser.rs) can lend strings from an arena. Its parallel adapter knows the fixture has one row per line. It cuts near each 256 KiB boundary, copies each chunk into a standalone document with a header and closing bracket, and keeps every document and arena alive until the merged vector is consumed. Its time includes these copies. The single-document measurement uses the original buffer. The adapter's shortcut is unsafe for arbitrary multiline TOML. The untimed verification checks every field and the order against `toml` 1.2.3 + Serde for both vector implementations, the adapter and the two Shiori callback inputs.
+
+![Filtering latency and peak RSS for locked memory and a warm file at three thread counts.](charts/en/m4-inline-count.png)
+
+**Counting without a vector.** Filtering for active rules with `action = "allow"` found 332,909 and 285,301 matches. At ten workers, FULL used 9.53 and 8.76 cores. STREAM used 9.26 and 8.57 cores, with 19.05 and 19.16 MiB peak RSS. A slice checks the array end and surrounding metadata before running callbacks. That extra scan can make a single-worker slice slower than a single-worker stream, which decodes as it reads and checks the suffix at the end. Both delivered zero rows through the general parser.
+
+**Timing.** Apple M4, ten CPU cores, 16 GiB RAM, Rust 1.95.0 release build. All in-memory methods read into anonymous memory and lock the input before warm-up. Lock failure aborts the run. STREAM reopens a warm file for every call and overlaps decoding with reads in two 8 MiB windows. Three fresh processes per parallel configuration each make one warm-up and seven timed calls in a rotating schedule. Charts show the median of process medians, CPU time divided by wall time for the matching call, and peak RSS for that process. The two whole-document reference runs each use a single process, one warm-up and three timed calls.
+
+**How boundaries work.** [TOML 1.1](https://toml.io/en/v1.1.0#inline-table) permits multiline inline tables. A newline, comma or brace alone cannot establish a cut. As in [Pison](https://www.vldb.org/pvldb/vol14/p694-zhao.pdf), an uncertain starting state must be verified across chunks. For a typed array Shiori speculatively decodes blocks and accepts each one only where its preceding block actually ended. Misaligned blocks are re-read by the same decoder. Ordered and parallel consumers establish cuts before running user code. No worker waits at a barrier per row. Locating the target in its prefix, reconciling boundaries and gathering a contiguous result still require serial work.
+
+[simdjson](https://arxiv.org/abs/1902.08318) and [cuJSON](https://github.com/AutomataLab/cuJSON) motivated local quote and escape masks. Each 16-byte group carries one escape bit. Intersecting shifted quote masks finds multiline delimiters. Lookup tables cover short escapes and hex digits. Unicode range checks, invalid input and line continuations still need control flow. [Mison](https://www.microsoft.com/en-us/research/wp-content/uploads/2017/05/mison-vldb17.pdf) uses field prediction. Here the derive macro predicts declaration order at compile time, then dispatches remaining fields by name.
+
+Run from the repository root on macOS or Linux with permission to lock 64 MiB. Omit `SHIORI_MLOCK` to measure unlocked input. The Python driver generates temporary fixtures locally.
+
+```sh
+cargo build --release --example inline --locked
+SHIORI_MLOCK=1 python3 -B benchmarks/inline.py
+```
+
+The remaining sections report earlier releases and use different fixtures.
 
 ## Decode, filter and count
 

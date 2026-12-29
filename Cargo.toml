@@ -4,7 +4,7 @@ resolver = "3"
 
 [package]
 name = "shiori-parse"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 readme = "CRATES.md"
 license-file = "LICENSE"
@@ -16,7 +16,7 @@ include = ["/src/**", "/examples/**", "/tests/**", "/README.md", "/readme_zh.md"
 
 [dependencies]
 memchr = "2.8"
-shiori-parse-derive = { version = "=0.2.1", path = "derive" }
+shiori-parse-derive = { version = "=0.3.0", path = "derive" }
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 simdutf8 = "0.1.5"
@@ -28,6 +28,7 @@ shiori-edit = { version = "0.2.1", path = "edit" }
 shiori-edit-v1 = { package = "shiori-edit", version = "=0.1.0" }
 tempfile = "3.27"
 cpu-time = "1"
+memmap2 = "0.9"
 toml-spanner = { version = "1.0.3", features = ["derive"] }
 toml_edit = "0.25"
 toml_parser = "1.1.7"

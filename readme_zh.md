@@ -10,7 +10,7 @@
 
 ```toml
 [dependencies]
-shiori-parse = "0.2"
+shiori-parse = "0.3"
 serde = { version = "1", features = ["derive"] }
 shiori-edit = "0.2"
 ```
@@ -23,7 +23,7 @@ shiori-edit = "0.2"
 
 | 使用场景 | 入口 | 输入和内存 |
 | --- | --- | --- |
-| 流式筛选、聚合或按序消费 | `Parser::stream`、`Parser::rows` | 借用每条记录，无需保留完整文档 |
+| 流式筛选、聚合或按序消费 | `Parser::stream`、`Parser::rows`、`Parser::inline_stream`、`Parser::inline_rows` | 借用每条记录，无需保留完整文档 |
 | 批量写入逻辑路径 | `Document::batch_write` 或 `Batch::set` | 只为本批目标建立路径索引，同一表数组的稀疏修改可并行定位 |
 | 只改几处文本或导出一段 | [`shiori-edit`](https://github.com/ShirabeNetwork/Shiori/blob/main/edit/readme_zh.md) 的 `Editor` 与 `Plan` | 文件按需读取，保存补丁和有限的工作缓冲区 |
 | 借用内存或自定义存储 | `Editor::from_source`、`Plan::write_into`、`write_parallel`、`write_delta` | `ReadAt` 接入快照，输出到切片或并发的 `WriteAt` 目标 |
@@ -65,7 +65,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 可以把 `Chunks<Route<'a>>` 换成 `Vec<Route<'a>>`。前者保留各块的分配，按原文顺序迭代，后者会在返回前合并成一段连续内存。确定能借用原文时用 `&str`。需要持有解码后的文本时用 `String`。混合场景可以给 `std::borrow::Cow<'a, str>` 字段标注 `#[serde(borrow)]`，普通文本直接借用，转义后需要新存储时才分配。
 
-只需要结果时用 `shiori_parse::from_str::<Config>(text)` 或 `shiori_parse::from_slice::<Config>(bytes)`。没有固定结构时可用 `shiori_parse::Table` 或 `shiori_parse::Value`，由通用 TOML 语法解析各块。自定义线程数时用 `rayon::ThreadPoolBuilder` 建立可复用的线程池，在 `pool.install` 中调用解析器。库不会改全局线程池。
+只需要结果时用 `shiori_parse::from_str::<Config>(text)` 或 `shiori_parse::from_slice::<Config>(bytes)`。没有固定结构时，显式选择 `shiori_parse::Table` 或 `shiori_parse::Value` 使用完整语法。大型同名表数组可独立分块，其余动态布局整份解析一次。自定义线程数时用 `rayon::ThreadPoolBuilder` 建立可复用的线程池，在 `pool.install` 中调用解析器。库不会改全局线程池。
+
+## 表中的内联表数组
+
+内存输入可用 `inline_rows::<Rule>("Rule.rules", bytes)`，流式输入可用 `inline_stream::<Rule>("Rule.rules", reader)`。两者都支持与 `rows` 相同的筛选、归约和有序回调。只做这些操作时，声明记录类型就够了。要返回完整文档，在所在表和根结构体上都派生 `TomlDecode`。
+
+```rust
+use serde::Deserialize;
+use shiori_parse::{Parser, Path, TomlDecode, TomlRow};
+use std::borrow::Cow;
+
+#[derive(Deserialize, TomlRow)]
+struct Rule<'a> {
+    #[serde(borrow)]
+    pattern: Cow<'a, str>,
+    ports: [u16; 2],
+}
+
+#[derive(Deserialize, TomlDecode)]
+struct Section<'a> {
+    #[serde(borrow)]
+    #[parallel(inline)]
+    rules: Vec<Rule<'a>>,
+}
+
+#[derive(Deserialize, TomlDecode)]
+struct Config<'a> {
+    #[serde(rename = "Rule", borrow)]
+    #[parallel(section)]
+    rule: Section<'a>,
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let source = r#"
+[Rule]
+rules = [
+    { pattern = 'example.org', ports = [80, 443] },
+    { ports = [8080, 8443], pattern = "a\\b}, {c" },
+]
+"#;
+    let parser = Parser::default();
+    let (doc, stats) = parser.parse_str::<Config>(source)?;
+    assert_eq!(stats.path, Path::Direct);
+    assert_eq!(doc.rule.rules[1].pattern, r"a\b}, {c");
+
+    let count = parser.inline_stream::<Rule>("Rule.rules", source.as_bytes())
+        .filter(|rule| rule.ports.contains(&443))
+        .count()?;
+    assert_eq!(count, 1);
+    Ok(())
+}
+```
+
+`Rule.rules` 依次指定表名和数组键。路径用点分隔裸键，输入文件中这些键可以带引号。更深的路径可以再加一层 `#[parallel(section)]`。行字段可以嵌套其他 `TomlRow` 及其数组。把 `Vec` 换成 `Chunks<Rule<'a>>` 可以保留每个线程的分块。
+
+- `parse_slice` 和 `parse_str` 解码指定数组，并保留其余文档。各线程从候选行首开始解码，起点与前块实际终点相符才采用结果。边界不符时只用同一个解码器重扫受影响的片段。
+- `inline_rows` 在第一次回调前确认切点并校验周围元数据，允许数组后面还有其他字段和表。
+- `inline_stream` 让读文件和解码重叠。第一个窗口必须包含数组的左方括号。数组后只允许空白或注释，发现非法后缀时先前的回调可能已经执行。
+
+即使写了 `#[serde(default)]`，指定的数组也必须存在。暂不支持把外层表改成 `[[Rule]]` 或 `Rule = { rules = [...] }`。嵌套的行字段要写成 `limits = { max = 4 }`，不能用点号给该字段的成员赋值。定长数组的元素数必须与声明一致。
 
 ## 一批逻辑路径，一次提交
 
@@ -145,11 +204,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 选择最终操作时显式声明顺序。`for_each_ordered` 让调用线程按原文顺序执行回调，解码、`filter` 和 `map` 仍可并行。建议把写文件等副作用放在最终回调里。闭包可以捕获只读配置，逐条加锁或修改共享原子变量可能限制并行度。
 
-流式输入的借用只能在回调内使用，元数据需要拥有自己的数据。直接用 `rows` 读取内存时，元数据和结果都可以保留指向原文的引用。需要嵌套表或自定义 Serde 行为时，在记录类型的 `#[derive(Deserialize, TomlRow)]` 下添加 `#[parallel(serde)]`。
+流式输入的借用只能在回调内使用，元数据需要拥有自己的数据。直接用 `rows` 读取内存时，元数据和结果都可以保留指向原文的引用。当 `[[name]]` 记录带有独立子表或需要自定义 Serde 行为时，在记录类型的 `#[derive(Deserialize, TomlRow)]` 下添加 `#[parallel(serde)]`。
 
-**从 0.1 迁移**时，用 `parser.stream::<Item>("item", editor.reader())` 取代 `Editor::for_each_row_batch` 和回调内的解析循环。只需解析时可以直接传 `std::fs::File::open(path)?`。需要完整文档或处理混合布局时继续用 `parse_slice` 或 `parse_str`。
+**从 0.1 迁移**时，用 `parser.stream::<Item>("item", editor.reader())` 取代 `Editor::for_each_row_batch` 和回调内的解析循环。只需解析时可以直接传 `std::fs::File::open(path)?`。需要完整文档时继续用 `parse_slice` 或 `parse_str`。
 
-流式输入适用于可选元数据后跟同名顶层表数组记录的文档。建议在行首使用标准 `[[item]]` 表头。解析器交替使用两个读取窗口，默认每个 8 MiB。元数据与第一个表头、每条记录及其后的注释都应分别放得进窗口。较长时增大 `batch_bytes`。出错时不会回滚已执行的回调，并行回调可能已经处理了后面的记录。[逐行处理基准](benchmarks/readme_zh.md#解码筛选并统计记录)对比了保序消费、无序并行、归约与原来的循环。
+流式输入适用于可选元数据后跟同名顶层表数组记录的文档。第一条记录须在行首使用标准 `[[item]]` 表头。解析器交替使用两个读取窗口，默认每个 8 MiB。元数据与第一个表头、每条记录及其后的注释都应分别放得进窗口。较长时增大 `batch_bytes`。出错时不会回滚已执行的回调，并行回调可能已经处理了后面的记录。[逐行处理基准](benchmarks/readme_zh.md#解码筛选并统计记录)对比了保序消费、无序并行、归约与原来的循环。
 
 ## 直接修改文件
 
@@ -178,24 +237,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 | 字段属性 | 适用结构 | 快速路径 |
 | --- | --- | --- |
+| `#[parallel(section)]` → `#[parallel(inline)]` | 表结构体的字段为 `Vec<T>` 或 `Chunks<T>` | `[Rule]` 下的 `rules = [{ ... }, ...]` |
 | `#[parallel(rows)]` | `Vec<T>` 或 `Chunks<T>`，元素派生 `TomlRow` | 末尾连续的顶层 `[[routes]]`，字段直接写进结构体 |
 | `#[parallel(serde_rows)]` | 同上，元素只需 `Deserialize + Send` | 每块用完整 TOML 语法，可带 `[routes.options]` 子表 |
-| `#[parallel(array)]` | `Vec<T>` 或 `Chunks<T>` | 末尾的根级数组，可单行或多行，按逗号分块 |
-| `#[parallel(tables)]` | `BTreeMap<String, T>` | 末尾的 `[group.name]` 子表，按子键合并，碰撞时回退 |
+| `#[parallel(array)]` | `Vec<T>` 或 `Chunks<T>` | 根级数组，只在最外层元素之间分块 |
+| `#[parallel(tables)]` | `BTreeMap<String, T>` | 末尾的 `[group.name]` 子表，每个子键只能属于一个分块，冲突时直接报错 |
 
-每个根结构指定一个大字段。其前的元数据用 Serde 解码，探测窗口为 1 MiB。表头以行首、裸键和标准括号拼写匹配。其他布局、多个根键交错、超长跨块值等可能回到整份 `toml::from_slice` 或 `toml::from_str`，耗时和峰值内存会相应增加。没有对任意 100 MiB 输入作延迟保证。
+**从 0.2 迁移**时注意，生成的行和数组解码器遇到不支持的布局或值会直接报错，不会把记录、分块或整个文档交给通用解析器重试。同名表数组必须是文档的最后一项。第一个标准 `[[name]]` 表头须在行首，并放得进强类型文档的首个 MiB 或流式输入的第一个窗口。所选字段之外的元数据仍用 Serde。显式选择 `serde_rows` 和 `tables` 时，每块都使用完整语法，混合布局和键冲突会报错。任意布局的文档可以显式调用 `toml::from_str` 或 `toml::from_slice`。
 
-`TomlRow` 支持具名字段、`rename`、`default`、`borrow`、`Option`、布尔、常用整数、浮点、字符串、本地日期、定长数组和 `Vec`。常见的 `key = value` 按声明顺序直接匹配，字段乱序或键名带引号时使用生成的字段分派。非常规数值、嵌套表或自定义 Serde 行为仍可能需要通用解析器。可在记录类型上标注 `#[parallel(serde)]`，或在根字段上标注 `#[parallel(serde_rows)]` 显式选择它。
+`TomlRow` 支持 `rename`、`default`、`borrow`、`Option`、布尔、整数、浮点、字符串、日期时间、定长数组和 `Vec`。先按声明顺序匹配，字段乱序或带引号时按键名分派。`[[name]]` 记录需要自定义 Serde 行为时，可在记录类型上标注 `#[parallel(serde)]`，或在根字段上标注 `#[parallel(serde_rows)]`。
 
 ## 字符串解码与同步
 
 - 生成的解码器直接处理 [TOML 1.1 的四种字符串](https://toml.io/en/v1.1.0#string)。工作线程借鉴 [cuJSON 的转义引号算法](https://github.com/AutomataLab/cuJSON/blob/master/cujson/parse_standard_json.cu#L692-L750)，用局部位图区分引号和被转义的数据。每次处理 16 字节，向下一组传递一位状态，同一轮完成 Unicode 标量解码和多行续行处理。字面量字符串原样保留反斜杠。
 - 表数组和一维字符串数组复用边界检查。工作线程并行提出候选切点，确认后再交付，因此字符串内的伪表头和逗号不会切断值。解码器无需全文件字符位图或逐行同步。保序回调按块协调，无序消费与归约直接在解码循环中执行。
-- 目标块大小默认为 256 KiB，可以用 `Parser::default().block_bytes(n)` 调节。STREAM 可在每个窗口内进一步细分任务。各工作线程用 `simdutf8` 验证字节输入。文档前缀必须完整，不能已定义同名数组。每个记录块都应属于同一个顶层表数组。
-- 普通表和数值数组遇到不确定的切点时最多局部重试八次。根数组内有注释或表的子树存在重叠时，可能需要整份解析。自定义反序列化逻辑在交付前可能重试，应避免写入等副作用。
-- 逐行消费后可查看 `RowStats::general_rows`。完整文档的 `Stats::path` 标记 `Direct`、`BlockParser`、`Tables` 或 `Reference`。支持的字符串字段不会因为合法转义而回落。遇到非法输入时仍可使用通用解析器报告错误。
+- 目标块大小默认为 256 KiB，可以用 `Parser::default().block_bytes(n)` 调节。STREAM 可在每个窗口内进一步细分任务。各工作线程用 `simdutf8` 验证字节输入。文档前缀必须完整，不能已定义同名数组。对 `[[name]]` 输入，每个记录块都应属于同一个顶层表数组。
+- 扫描器将引号位图与分别平移一位和两位的副本求交，识别多行字符串的结束位置。短转义和十六进制数字查表解码，Unicode 标量和多行续行仍需校验。
+- 直接解码成功时，`Stats::path` 为 `Path::Direct`，`general_blocks` 为零。直接逐行消费时，`general_rows` 为零。计数不包含所选数组以外的元数据。
 
 ## 实测摘要
+
+### Shiori 0.3 · Rule.rules 内联表数组
+
+在 Apple M4 上用 10 个线程，将锁定在内存里的 **64 MiB** 输入解码为连续的 `Vec`，普通字符串耗时 **8.92 ms**，每条都有转义时为 **17.13 ms**。toml-spanner + Rayon 适配器分别用时 22.89 和 23.31 ms。4 线程转义样本上，适配器更快，耗时 32.30 ms，Shiori 为 34.25 ms。两边返回相同的强类型字段。
+
+![普通和逐条转义的内联表数组在 1、4、10 线程下的延迟与用核数](benchmarks/charts/zh/m4-inline.png)
+
+筛选计数时，STREAM 的进程峰值 RSS 分别为 **19.05 和 19.16 MiB**，包含两个 8 MiB 的读取窗口。[筛选延迟与内存](benchmarks/charts/zh/m4-inline-count.png) · [方法、局限和论文](benchmarks/readme_zh.md#rulerules-内联表数组) · [原始数据](benchmarks/m4-inline.txt)
 
 ### Shiori 0.2 · Apple M4 逐行消费
 
@@ -247,7 +315,7 @@ cargo test --locked --workspace --release
 cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
 
-测试通过 `toml-test-data` 加载 [toml-test](https://github.com/toml-lang/toml-test) 的 TOML 1.1 测试集。218 份合法文档对照 `toml` 的 Serde 解析结果。494 份非法文档对照错误消息和字节范围。提取的 280 个字符串值在完整强类型文档、内存逐行和 STREAM 中都走直接解码。测试还穷举了 65,536 种反斜杠位图及各自的两种输入进位。编辑器检查合法文件的 696 个值、起始行和原文保留，非法文件测试原样读出和校验失败时保留旧目标。
+测试通过 `toml-test-data` 加载 [toml-test](https://github.com/toml-lang/toml-test) 的 TOML 1.1 测试集。动态文档测试将 218 份合法文档对照 `toml` 的 Serde 解析结果。494 份非法文档对照错误消息和字节范围。提取的 280 个字符串值分别放进 `[[row]]` 和内联表数组，在强类型文档、内存回调和 STREAM 中都走直接解码。测试还穷举了 65,536 种反斜杠位图及各自的两种输入进位。编辑器检查合法文件的 696 个值、起始行和原文保留，非法文件测试原样读出和校验失败时保留旧目标。
 
 运行基准需要额外生成两个样本。样本和第三方 C++ 头文件不随仓库分发。构建和测试都不执行下列脚本。
 

@@ -32,7 +32,7 @@ fn introducers(slashes: u16, carry: u16) -> u16 {
 /// state. Only real escape positions reach the value decoder. The boundary
 /// scanner supplies an empty visitor and does no decoding.
 #[inline]
-fn walk(
+fn walk<const DECODE: bool>(
     body: &[u8],
     quote: u8,
     multi: bool,
@@ -57,42 +57,38 @@ fn walk(
         let mut quotes = mask(quote) & !((active << 1) | carry);
         carry = active >> (LANES - 1);
 
-        // A delimiter can straddle two words. Once the first quote is
-        // unescaped, the next quotes in a run cannot be escaped.
-        let mut close = None;
+        // Only a run of three real quotes can end a multiline string.
+        // Look ahead two lanes for runs starting at the end of this word.
+        // Escaping only matters on the first quote of a run.
         if multi {
-            while quotes != 0 {
-                let at = start + quotes.trailing_zeros() as usize;
-                if body[at..].starts_with(&[quote; 3]) {
-                    let extra = body[at + 3..]
-                        .iter()
-                        .take(2)
-                        .take_while(|&&b| b == quote)
-                        .count();
-                    close = Some((at + extra, at + extra + 3));
-                    break;
-                }
-                quotes &= quotes - 1;
+            let mut extended = u32::from(quotes);
+            if quotes & 0xc000 != 0 {
+                let i = start + LANES;
+                extended |= u32::from(body.get(i) == Some(&quote)) << LANES;
+                extended |= u32::from(body.get(i + 1) == Some(&quote)) << (LANES + 1);
             }
-        } else {
-            if mask(b'\n').trailing_zeros() < quotes.trailing_zeros() {
-                return None;
-            }
-            if quotes != 0 {
-                let at = start + quotes.trailing_zeros() as usize;
-                close = Some((at, at + 1));
+            quotes &= ((extended >> 1) & (extended >> 2)) as u16;
+        } else if mask(b'\n').trailing_zeros() < quotes.trailing_zeros() {
+            return None;
+        }
+        if DECODE {
+            // The lowest quote bit minus one is all ones if there is no
+            // terminator. This excludes escapes in the next value or comment.
+            active &= (quotes & quotes.wrapping_neg()).wrapping_sub(1);
+            while active != 0 {
+                escape(start + active.trailing_zeros() as usize)?;
+                active &= active - 1;
             }
         }
-        // Exclude backslashes belonging to the next value or a comment.
         if quotes != 0 {
-            active &= (quotes & quotes.wrapping_neg()) - 1;
-        }
-        while active != 0 {
-            escape(start + active.trailing_zeros() as usize)?;
-            active &= active - 1;
-        }
-        if close.is_some() {
-            return close;
+            let at = start + quotes.trailing_zeros() as usize;
+            if !multi {
+                return Some((at, at + 1));
+            }
+            // With four or five quotes, one or two belong to the value.
+            let extra = usize::from(body.get(at + 3) == Some(&quote))
+                * (1 + usize::from(body.get(at + 4) == Some(&quote)));
+            return Some((at + extra, at + extra + 3));
         }
     }
     None
@@ -105,7 +101,7 @@ pub(crate) fn skip(text: &[u8]) -> usize {
     let multi = text.starts_with(&[quote; 3]);
     let opening = if multi { 3 } else { 1 };
     let body = &text[opening..];
-    match walk(body, quote, multi, |_| Some(())) {
+    match walk::<false>(body, quote, multi, |_| Some(())) {
         Some((_, end)) => opening + end,
         None if multi => text.len(),
         None => memchr::memchr(b'\n', text).unwrap_or(text.len()),
@@ -128,38 +124,53 @@ fn continuation(s: &str) -> Option<&str> {
     }
 }
 
+// No single-character TOML escape maps to NUL. The zero entries are
+// either numeric escapes or invalid, and must still be checked below.
+const SHORT: [u8; 256] = {
+    let mut table = [0; 256];
+    let mut i = 0;
+    while i < 8 {
+        table[b"btnfre\"\\"[i] as usize] = b"\x08\t\n\x0c\r\x1b\"\\"[i];
+        i += 1;
+    }
+    table
+};
+
+const HEX: [u8; 256] = {
+    let mut table = [0xff; 256];
+    let mut i = 0;
+    while i < 16 {
+        table[b"0123456789ABCDEF"[i] as usize] = i as u8;
+        table[b"0123456789abcdef"[i] as usize] = i as u8;
+        i += 1;
+    }
+    table
+};
+
 #[inline]
 fn unescape(s: &str) -> Option<(char, usize)> {
     let id = *s.as_bytes().first()?;
-    let ch = match id {
-        b'b' => '\x08',
-        b't' => '\t',
-        b'n' => '\n',
-        b'f' => '\x0c',
-        b'r' => '\r',
-        b'e' => '\x1b',
-        b'"' => '"',
-        b'\\' => '\\',
-        b'x' | b'u' | b'U' => {
-            let width = match id {
-                b'x' => 2,
-                b'u' => 4,
-                _ => 8,
-            };
-            let mut value = 0u32;
-            for &byte in s.as_bytes().get(1..=width)? {
-                let digit = match byte {
-                    b'0'..=b'9' => byte - b'0',
-                    b'a'..=b'f' | b'A'..=b'F' => (byte | 32) - b'a' + 10,
-                    _ => return None,
-                };
-                value = (value << 4) | u32::from(digit);
-            }
-            return Some((char::from_u32(value)?, width + 1));
-        }
+    let short = SHORT[id as usize];
+    if short != 0 {
+        return Some((char::from(short), 1));
+    }
+    let width = match id {
+        b'x' => 2,
+        b'u' => 4,
+        b'U' => 8,
         _ => return None,
     };
-    Some((ch, 1))
+    let mut value = 0u32;
+    let mut check = 0;
+    for &byte in s.as_bytes().get(1..=width)? {
+        let digit = HEX[byte as usize];
+        check |= digit;
+        value = (value << 4) | u32::from(digit);
+    }
+    if check == 0xff {
+        return None;
+    }
+    Some((char::from_u32(value)?, width + 1))
 }
 
 #[inline]
@@ -191,7 +202,7 @@ pub(crate) fn decode(text: &str) -> Option<(Cow<'_, str>, usize)> {
     };
     let mut out = String::new();
     let mut from = 0;
-    let (end, next) = walk(body.as_bytes(), quote, multi, |at| {
+    let (end, next) = walk::<true>(body.as_bytes(), quote, multi, |at| {
         let part = body.get(from..at)?;
         if !valid(part, multi) {
             return None;
@@ -229,6 +240,48 @@ pub(crate) fn decode(text: &str) -> Option<(Cow<'_, str>, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multiline_delimiters_and_escapes_across_lanes() {
+        for pad in 0..=2 * LANES {
+            for slashes in 0..=2 * LANES {
+                for count in 1..=6 {
+                    let mut s = format!(
+                        "\"\"\"{}{}{}",
+                        "a".repeat(pad),
+                        "\\".repeat(slashes),
+                        "\"".repeat(count)
+                    );
+                    let first = s.len() - count + (slashes & 1);
+                    s.push_str("b\"\"\" ]");
+                    let expected = if count >= 3 + (slashes & 1) {
+                        first + (count - (slashes & 1)).min(5)
+                    } else {
+                        s.len() - 2
+                    };
+                    assert_eq!(skip(s.as_bytes()), expected, "{s:?}");
+                    assert_eq!(decode(&s).unwrap().1, expected, "{s:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn table_driven_escapes_reject_every_non_hex_lane() {
+        for (marker, width) in [('x', 2), ('u', 4), ('U', 8)] {
+            for lane in 0..width {
+                for b in 0..=127 {
+                    let mut token = format!("{marker}{}", "0".repeat(width)).into_bytes();
+                    token[1 + lane] = b;
+                    let token = std::str::from_utf8(&token).unwrap();
+                    let expected = char::from(b)
+                        .to_digit(16)
+                        .and_then(|v| char::from_u32(v << (4 * (width - 1 - lane))));
+                    assert_eq!(unescape(token).map(|p| p.0), expected, "{token:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn every_slash_mask_with_and_without_a_carry() {

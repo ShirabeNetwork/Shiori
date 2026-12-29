@@ -26,12 +26,17 @@ class Result:
     p90: D | None = None
 
 
-def load(filename):
+def load(filename, shape=None):
     """Keep distinct runs separate, including the two APFS clone experiments."""
     samples = defaultdict(list)
     lines = (HERE / filename).read_text().splitlines()
     second_clone_run = False
+    active_shape = None
     for i, line in enumerate(lines):
+        if line.startswith("shape="):
+            active_shape = line.split()[0].split("=")[1]
+        if shape is not None and active_shape != shape:
+            continue
         if line.startswith("Second clone run"):
             second_clone_run = True
         match = re.search(r"(\S+) t=(\w+) .*median=([\d.]+)ms .*cpu/wall=([\d.]+)", line)
@@ -192,7 +197,39 @@ def figure(slug, zh, title, detail, groups, notes, *, metric="rss", threads=Fals
     img.save(out / f"{slug}.png")
 
 
+def inline_charts(zh):
+    def tr(en, cn):
+        return cn if zh else en
+
+    samples = [(tr("Plain strings", "普通字符串"), load("m4-inline.txt", "plain")),
+               (tr("Escapes in every row", "每条都有转义"), load("m4-inline.txt", "escaped"))]
+    device = "Apple M4  ·  64 MiB  ·  Shiori 0.3"
+    counts = (1, 4, 10)
+    figure("m4-inline", zh, tr("Inline tables in Rule.rules · Decode to Vec", "Rule.rules 内联表数组 · 解码为 Vec"),
+           device,
+           [(label, 160, [Row(name, get(key, n), color, n) for n in counts
+                          for name, key, color in (("Shiori", "vec", TEAL), ("toml-spanner + Rayon", "split", BLUE))])
+            for label, get in samples],
+           [tr("Both start with locked input. Times include validating UTF-8, merging the blocks and dropping the result.",
+               "两边均从锁页内存开始，计时包含 UTF-8 校验、分块合并和结果释放。"),
+            tr("The Rayon adapter for toml-spanner assumes one row per line. Cores = process CPU time / elapsed time.",
+               "toml-spanner 的 Rayon 适配器依赖每行一条记录。用核数为进程 CPU 时间除以实际耗时。")],
+           metric="cores", threads=True)
+    figure("m4-inline-count", zh, tr("Inline tables in Rule.rules · Filter and count", "Rule.rules 内联表数组 · 筛选计数"),
+           device,
+           [(label, 160, [Row(name, get(key, n), color, n) for n in counts
+                          for name, key, color in (("FULL", "count", TEAL), ("STREAM", "stream-count", BLUE))])
+            for label, get in samples],
+           [tr("FULL starts with locked input. STREAM reopens a warm file and reads through 8 MiB windows.",
+               "FULL 从锁页内存开始。STREAM 每次重新打开热缓存文件，按 8 MiB 窗口读取。"),
+            tr("Peak RSS includes input memory. Both count active rules whose action is allow, without retaining a Vec.",
+               "峰值 RSS 包括输入。两种方式都统计已启用且动作为 allow 的规则，无需保存整份 Vec。")],
+           threads=True)
+
+
 def render(zh):
+    inline_charts(zh)
+
     def tr(en, cn):
         return cn if zh else en
 

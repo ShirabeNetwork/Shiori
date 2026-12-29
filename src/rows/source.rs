@@ -1,12 +1,13 @@
 //! Turn a document into windows of whole records.
-use super::RowsError;
-use super::block::Window;
+use super::block::{Progress, Window};
 use super::scan::Layout;
+use super::{RowsError, Shape};
+use crate::inline::{self, Target};
 use crate::split::Walk;
 use crate::{Input, Parser};
 use rayon::in_place_scope;
 use std::io::{ErrorKind, Read};
-use toml::de::{DeTable, DeValue};
+use toml::de::DeTable;
 
 /// Reserve space for the incomplete record carried from the previous window.
 const HEAD: usize = 64 * 1024;
@@ -14,21 +15,13 @@ const HEAD: usize = 64 * 1024;
 const MIN_BLOCK: usize = 16 * 1024;
 const TASKS_PER_THREAD: usize = 24;
 
-/// The text before the first record.
-pub(super) enum Prefix<'a> {
-    /// The records begin at this position.
-    Rows(usize, DeTable<'a>),
-    /// A small or unusual document, parsed as a whole.
-    Whole(DeTable<'a>, Option<DeValue<'a>>),
-}
-
 /// The prefix has to be a complete document of its own. That also proves
 /// that the first header is not part of a metadata string.
 pub(super) fn prefix<'a>(
     layout: &Layout,
     input: Input<'a>,
     last: bool,
-) -> Result<Prefix<'a>, RowsError> {
+) -> Result<(usize, DeTable<'a>), RowsError> {
     let bytes = input.bytes();
     let window = Window {
         input,
@@ -47,92 +40,123 @@ pub(super) fn prefix<'a>(
             .map(|table| table.into_inner())
             .map_err(|error| window.error(0, error))
     };
-    let split = |table: DeTable<'a>| {
-        let mut rows = None;
-        let mut rest = DeTable::new();
-        for (key, value) in table {
-            if key.get_ref() == layout.name() {
-                rows = Some(value.into_inner());
-            } else {
-                rest.insert(key, value);
-            }
-        }
-        (rest, rows)
-    };
     if let Walk::Boundary(at) = layout.follow(bytes, bom, bom) {
-        let (table, rows) = split(parse(at)?);
-        if rows.is_none() {
-            return Ok(Prefix::Rows(at, table));
+        let table = parse(at)?;
+        if table.contains_key(layout.name()) {
+            return Err(RowsError::layout(
+                0,
+                "metadata already defines the row array",
+            ));
         }
+        return Ok((at, table));
     }
-    // No callback has run yet, so an input that is completely in memory can
-    // still use the full grammar for `item = [...]` and quoted headers.
-    if last {
-        let (table, rows) = split(parse(bytes.len())?);
-        return Ok(Prefix::Whole(table, rows));
+    if last && crate::value::only_trivia(window.text(bom..bytes.len())?) {
+        return Ok((bytes.len(), DeTable::new()));
     }
     Err(RowsError::layout(
         0,
-        "no [[name]] header with metadata before it fits in batch_bytes",
+        "expected a canonical [[name]] header in the first window",
     ))
 }
 
-/// One batch for the scheduler.
-pub(super) enum Work<'a> {
-    Rows(Window<'a>),
-    /// Records that the full grammar has already split.
-    Parsed(Window<'a>, DeValue<'a>),
+fn first_window<'a>(
+    shape: &Shape,
+    input: Input<'a>,
+    last: bool,
+) -> Result<(usize, DeTable<'a>), RowsError> {
+    match shape {
+        Shape::Tables(layout) => prefix(layout, input, last),
+        Shape::Inline(target) => {
+            let bytes = input.bytes();
+            let from = target.locate(bytes).ok_or_else(|| {
+                let message = if last {
+                    inline::NOT_FOUND
+                } else {
+                    "no `key = [` with metadata before it fits in batch_bytes"
+                };
+                RowsError::layout(0, message)
+            })?;
+            let table = open_array(target, input, from, bytes.len())?;
+            Ok((from, table))
+        }
+    }
 }
+
+/// The first row of an inline array and the text around it. `end` is after
+/// the array, or the end of a window that does not show what follows it.
+fn open_array<'a>(
+    target: &Target,
+    input: Input<'a>,
+    from: usize,
+    end: usize,
+) -> Result<DeTable<'a>, RowsError> {
+    let mut table = target.metadata(input, from - 1..end)?;
+    target.take(&mut table);
+    Ok(table)
+}
+
+/// A batch with the block boundaries if they are already known.
+pub(super) struct Work<'a>(pub Window<'a>, pub Option<inline::Cuts>);
 
 /// Records in memory. Rows can borrow from the input beyond the callback.
 pub struct Slice<'a> {
     input: Input<'a>,
-    /// Position of the first record after `metadata` has checked it.
-    from: Option<usize>,
+    /// Set after `metadata` has checked the text around the rows.
+    ready: Option<Work<'a>>,
 }
 
 impl<'a> Slice<'a> {
     pub(super) fn new(input: Input<'a>) -> Self {
-        Self { input, from: None }
+        Self { input, ready: None }
     }
 
-    pub(super) fn metadata(&mut self, layout: &Layout) -> Result<DeTable<'a>, RowsError> {
-        Ok(match prefix(layout, self.input, true)? {
-            Prefix::Rows(at, table) => {
-                self.from = Some(at);
-                table
+    /// Everything that has to be certain before the first callback.
+    fn prepare(&self, parser: Parser, shape: &Shape) -> Result<(DeTable<'a>, Work<'a>), RowsError> {
+        let mut window = Window {
+            block: parser.block_bytes,
+            ..Window::whole(self.input)
+        };
+        match shape {
+            Shape::Tables(layout) => {
+                let (at, table) = prefix(layout, self.input, true)?;
+                window.from = at;
+                Ok((table, Work(window, None)))
             }
-            Prefix::Whole(table, _) => table,
-        })
+            Shape::Inline(target) => {
+                let bytes = self.input.bytes();
+                let from = target
+                    .locate(bytes)
+                    .ok_or_else(|| RowsError::layout(0, inline::NOT_FOUND))?;
+                // The blocks also show where the array ends, and with it
+                // the rest of the document.
+                let cuts = inline::cuts(bytes, from, true, parser.block_bytes);
+                let table = open_array(target, self.input, from, cuts.end)?;
+                window.from = from;
+                window.input = self.input.until(cuts.end);
+                Ok((table, Work(window, Some(cuts))))
+            }
+        }
+    }
+
+    pub(super) fn metadata(
+        &mut self,
+        parser: Parser,
+        shape: &Shape,
+    ) -> Result<DeTable<'a>, RowsError> {
+        let (table, work) = self.prepare(parser, shape)?;
+        self.ready = Some(work);
+        Ok(table)
     }
 
     pub(super) fn drive(
-        self,
+        mut self,
         parser: Parser,
-        layout: &Layout,
-        consume: impl FnOnce(Work<'a>, u64) -> Result<usize, RowsError>,
+        shape: &Shape,
+        consume: impl FnOnce(Work<'a>, u64) -> Result<Progress, RowsError>,
     ) -> Result<(), RowsError> {
-        let mut window = Window {
-            input: self.input,
-            base: 0,
-            from: 0,
-            last: true,
-            block: parser.block_bytes,
-        };
-        let from = match self.from {
-            Some(at) => Ok(at),
-            None => match prefix(layout, self.input, true)? {
-                Prefix::Rows(at, _) => Ok(at),
-                Prefix::Whole(_, rows) => Err(rows),
-            },
-        };
-        let work = match from {
-            Ok(at) => {
-                window.from = at;
-                Work::Rows(window)
-            }
-            Err(Some(rows)) => Work::Parsed(window, rows),
-            Err(None) => return Ok(()),
+        let work = match self.ready.take() {
+            Some(work) => work,
+            None => self.prepare(parser, shape)?.1,
         };
         consume(work, 0).map(drop)
     }
@@ -160,7 +184,7 @@ impl<'r> Stream<'r> {
 
     pub(super) fn metadata<M>(
         &mut self,
-        layout: &Layout,
+        shape: &Shape,
         decode: impl FnOnce(DeTable<'_>) -> Result<M, RowsError>,
     ) -> Result<M, RowsError> {
         if self.first.is_none() {
@@ -169,13 +193,9 @@ impl<'r> Stream<'r> {
             self.first = Some(buffer);
         }
         let buffer = self.first.get_or_insert_default();
-        match prefix(layout, Input::Bytes(buffer.bytes()), buffer.last)? {
-            Prefix::Rows(at, table) => {
-                self.from = Some(at);
-                decode(table)
-            }
-            Prefix::Whole(table, _) => decode(table),
-        }
+        let (at, table) = first_window(shape, Input::Bytes(buffer.bytes()), buffer.last)?;
+        self.from = Some(at);
+        decode(table)
     }
 
     /// Two windows take turns: one is consumed while the reader fills the
@@ -183,8 +203,8 @@ impl<'r> Stream<'r> {
     pub(super) fn drive(
         mut self,
         parser: Parser,
-        layout: &Layout,
-        mut consume: impl for<'w> FnMut(Work<'w>, u64) -> Result<usize, RowsError>,
+        shape: &Shape,
+        mut consume: impl for<'w> FnMut(Work<'w>, u64) -> Result<Progress, RowsError>,
     ) -> Result<(), RowsError> {
         let mut current = match self.first.take() {
             Some(buffer) => buffer,
@@ -196,30 +216,36 @@ impl<'r> Stream<'r> {
         };
         let mut from = match self.from {
             Some(at) => at,
-            None => match prefix(layout, Input::Bytes(current.bytes()), current.last)? {
-                Prefix::Rows(at, _) => at,
-                Prefix::Whole(_, None) => return Ok(()),
-                Prefix::Whole(_, Some(rows)) => {
-                    let window = current.window(0, 0, parser.block_bytes);
-                    return consume(Work::Parsed(window, rows), 0).map(drop);
-                }
-            },
+            None => first_window(shape, Input::Bytes(current.bytes()), current.last)?.0,
         };
         let mut offset = 0;
         let mut next = Buffer::default();
+        // After an inline array only the remaining text has to be checked.
+        let mut closed = false;
         loop {
             let tasks = rayon::current_num_threads() * TASKS_PER_THREAD;
             let block = (current.bytes().len() / tasks)
                 .max(MIN_BLOCK)
                 .min(parser.block_bytes);
             let window = current.window(offset, from, block);
+            let mut step = || {
+                if !closed {
+                    let progress = consume(Work(window, None), offset)?;
+                    closed = progress.closed;
+                    if !closed {
+                        return Ok(progress.end);
+                    }
+                    return inline::trailing(&window, progress.end);
+                }
+                inline::trailing(&window, from)
+            };
             if current.last {
-                return consume(Work::Rows(window), offset).map(drop);
+                return step().map(drop);
             }
             let mut read = Ok(());
             let end = in_place_scope(|scope| {
                 scope.spawn(|_| read = next.fill(&mut self.reader, self.batch));
-                consume(Work::Rows(window), offset)
+                step()
             })?;
             let rest = &current.bytes()[end..];
             offset += end as u64;

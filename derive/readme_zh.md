@@ -38,7 +38,9 @@ fn main() -> Result<(), shiori_parse::Error> {
 - 使用 `rows` 时，在记录类型上派生 `TomlRow` 和 `Deserialize`。生成的解码器识别裸键及其带引号的拼写，将转义字符串直接解码到支持的字段。
 - 需要自定义 Serde 行为或嵌套表时，选择 `serde_rows`，在记录类型上只派生 `Deserialize`。解析器会逐块调用 Serde。
 
-借用、回退行为与更多示例见[解析指南](https://github.com/ShirabeNetwork/Shiori/blob/main/readme_zh.md)。
+当 `[Rule]` 中有 `rules = [{ ... }, ...]` 时，用 `parser.inline_rows::<Rule>("Rule.rules", bytes)` 或 `parser.inline_stream::<Rule>("Rule.rules", reader)`。要保留完整文档，在表字段上标注 `#[parallel(section)]`，在表内数组字段上标注 `#[parallel(inline)]`。从 0.3 开始，直接解码器遇到不支持的输入就报错，不会再调用 Serde 重试。
+
+借用、支持的布局与更多示例见[解析指南](https://github.com/ShirabeNetwork/Shiori/blob/main/readme_zh.md)。
 
 ## 许可
 

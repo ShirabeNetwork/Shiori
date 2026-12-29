@@ -46,10 +46,9 @@
 //!
 //! The document is optional metadata followed by `[[name]]` records up to
 //! the end, with the header at the start of a line. Other tables after the
-//! first record are an error. Decode such layouts with
-//! [`Parser::parse_slice`]. If the header never appears in this form, an
-//! input that is completely in memory is parsed as a whole before the first
-//! callback, and a missing array yields no rows.
+//! first record are an error. Except for empty or comment-only input, the
+//! first window must contain a header. Use [`Parser::inline_rows`] for
+//! an array of inline tables. Direct readers never retry a row with Serde.
 //!
 //! # What a callback can rely on
 //!
@@ -60,11 +59,12 @@
 //! - Unordered consumers can also see rows from other blocks of the batch
 //!   that contains the error. Earlier effects are not rolled back.
 //! - A panic in a callback reaches the caller after the workers have stopped.
-mod block;
+pub(crate) mod block;
 mod run;
 pub(crate) mod scan;
 mod source;
 
+use crate::inline::Target;
 use crate::{Input, Parser, RowFamily, TomlRow};
 use block::Decoder;
 use scan::Layout;
@@ -130,7 +130,7 @@ pub enum RowsError {
 }
 
 impl RowsError {
-    fn layout(offset: u64, message: &'static str) -> Self {
+    pub(crate) fn layout(offset: u64, message: &'static str) -> Self {
         Self::Layout { offset, message }
     }
 }
@@ -172,6 +172,27 @@ impl From<RowsError> for io::Error {
                 Err(error) => Self::other(error),
             },
             error => Self::new(io::ErrorKind::InvalidData, error),
+        }
+    }
+}
+
+/// How the rows are written, as requested by the caller.
+enum Source {
+    Tables(String),
+    Inline(String),
+}
+
+/// The same with a name that has been checked.
+enum Shape {
+    Tables(Layout),
+    Inline(Target),
+}
+
+impl Source {
+    fn shape(&self) -> Result<Shape, RowsError> {
+        match self {
+            Self::Tables(name) => Layout::new(name).map(Shape::Tables),
+            Self::Inline(path) => Target::parse(path).map(Shape::Inline),
         }
     }
 }
@@ -244,7 +265,7 @@ where
 #[must_use = "a row pipeline does nothing until a consumer runs it"]
 pub struct Rows<S, P> {
     parser: Parser,
-    name: String,
+    rows: Source,
     source: S,
     pipeline: P,
 }
@@ -289,7 +310,7 @@ impl Parser {
     ) -> Rows<Slice<'a>, Decode<T>> {
         Rows {
             parser: *self,
-            name: name.to_owned(),
+            rows: Source::Tables(name.to_owned()),
             source: Slice::new(input.into()),
             pipeline: Decode(PhantomData),
         }
@@ -308,7 +329,79 @@ impl Parser {
     ) -> Rows<Stream<'r>, Decode<T>> {
         Rows {
             parser: *self,
-            name: name.to_owned(),
+            rows: Source::Tables(name.to_owned()),
+            source: Stream::new(reader),
+            pipeline: Decode(PhantomData),
+        }
+    }
+
+    /// Consume rows written as inline tables in one array of a document in
+    /// memory. `path` names the array with its table, such as `Rule.rules`
+    /// for `rules = [...]` in `[Rule]`, or only the key in the root table.
+    ///
+    /// ```
+    /// # use shiori_parse::{Parser, TomlRow};
+    /// # use serde::Deserialize;
+    /// #[derive(Deserialize, TomlRow)]
+    /// struct Rule<'a> {
+    ///     host: &'a str,
+    ///     #[serde(default)]
+    ///     ports: Vec<u16>,
+    /// }
+    ///
+    /// let text = "[Rule]\nrules = [\n  { host = 'a.example', ports = [80, 443] },\n  { host = 'b.example' },\n]\n";
+    /// let open = Parser::default()
+    ///     .inline_rows::<Rule>("Rule.rules", text)
+    ///     .filter(|rule| rule.ports.contains(&443))
+    ///     .count()?;
+    /// assert_eq!(open, 1);
+    /// # Ok::<(), shiori_parse::RowsError>(())
+    /// ```
+    ///
+    /// Other keys and tables can surround the array. They are checked before
+    /// the first callback, and [`metadata`](Rows::metadata) decodes them.
+    /// Rows are only ever read by the generated decoder: there is no general
+    /// parser behind it, and `#[parallel(serde)]` rows do not compile here.
+    pub fn inline_rows<'a, T: RowFamily>(
+        &self,
+        path: &str,
+        input: impl Into<Input<'a>>,
+    ) -> Rows<Slice<'a>, Decode<T>> {
+        const {
+            assert!(
+                <T::Row<'static> as TomlRow<'static>>::DIRECT,
+                "inline rows need a generated decoder, without #[parallel(serde)]"
+            )
+        };
+        Rows {
+            parser: *self,
+            rows: Source::Inline(path.to_owned()),
+            source: Slice::new(input.into()),
+            pipeline: Decode(PhantomData),
+        }
+    }
+
+    /// Consume rows written as inline tables from a reader. See
+    /// [`inline_rows`](Self::inline_rows) for the path and
+    /// [`stream`](Self::stream) for the windows.
+    ///
+    /// The array has to be the last value of the document. Only blanks and
+    /// comments can follow it. Anything else is a
+    /// [layout error](RowsError::Layout) after the rows were delivered.
+    pub fn inline_stream<'r, T: RowFamily>(
+        &self,
+        path: &str,
+        reader: impl io::Read + Send + 'r,
+    ) -> Rows<Stream<'r>, Decode<T>> {
+        const {
+            assert!(
+                <T::Row<'static> as TomlRow<'static>>::DIRECT,
+                "inline rows need a generated decoder, without #[parallel(serde)]"
+            )
+        };
+        Rows {
+            parser: *self,
+            rows: Source::Inline(path.to_owned()),
             source: Stream::new(reader),
             pipeline: Decode(PhantomData),
         }
@@ -328,19 +421,19 @@ impl<P> Rows<Stream<'_>, P> {
     /// Decode the text before the first record, then continue with the rows.
     /// The row array itself is not visible to `M`.
     pub fn metadata<M: DeserializeOwned>(mut self) -> Result<(M, Self), RowsError> {
-        let layout = Layout::new(&self.name)?;
-        let metadata = self.source.metadata(&layout, |table| metadata(table))?;
+        let shape = self.rows.shape()?;
+        let metadata = self.source.metadata(&shape, |table| metadata(table))?;
         Ok((metadata, self))
     }
 }
 
 impl<'a, P> Rows<Slice<'a>, P> {
     /// Decode the text before the first record, then continue with the rows.
-    /// The result can borrow from the input. The row array itself is not
-    /// visible to `M`.
+    /// For an inline array this includes the text after it. The result can
+    /// borrow from the input. The row array itself is not visible to `M`.
     pub fn metadata<M: Deserialize<'a>>(mut self) -> Result<(M, Self), RowsError> {
-        let layout = Layout::new(&self.name)?;
-        let metadata = metadata(self.source.metadata(&layout)?)?;
+        let shape = self.rows.shape()?;
+        let metadata = metadata(self.source.metadata(self.parser, &shape)?)?;
         Ok((metadata, self))
     }
 }
@@ -364,8 +457,8 @@ macro_rules! operators {
             where
                 F: $($each)* Fn(&<P as Pipeline<$rows>>::Item) -> bool + Sync,
             {
-                let Rows { parser, name, source, pipeline } = self;
-                Rows { parser, name, source, pipeline: Filter(pipeline, keep) }
+                let Rows { parser, rows, source, pipeline } = self;
+                Rows { parser, rows, source, pipeline: Filter(pipeline, keep) }
             }
 
             /// Transform each row on the workers. Put expensive work here
@@ -375,8 +468,8 @@ macro_rules! operators {
                 U: Send,
                 F: $($each)* Fn(<P as Pipeline<$rows>>::Item) -> U + Sync,
             {
-                let Rows { parser, name, source, pipeline } = self;
-                Rows { parser, name, source, pipeline: Map(pipeline, transform) }
+                let Rows { parser, rows, source, pipeline } = self;
+                Rows { parser, rows, source, pipeline: Map(pipeline, transform) }
             }
 
             /// Visit rows in source order on the calling thread. `visit` can
@@ -403,10 +496,10 @@ macro_rules! operators {
                     <P as Pipeline<$rows>>::Item,
                 ) -> Result<(), BoxError>,
             {
-                let layout = Layout::new(&self.name)?;
-                let decoder = Decoder { layout: &layout, pipeline: &self.pipeline };
+                let shape = self.rows.shape()?;
+                let decoder = Decoder { shape: &shape, pipeline: &self.pipeline };
                 let mut stats = RowStats::default();
-                self.source.drive(self.parser, &layout, |work: Work<'_>, batch_offset| {
+                self.source.drive(self.parser, &shape, |work: Work<'_>, batch_offset| {
                     let context = RowContext { batch_offset };
                     decoder.ordered(work, &mut stats, |row| visit(context, row))
                 })?;
@@ -511,10 +604,10 @@ macro_rules! operators {
 
             fn run(self, merge: impl Fn(A, A) -> A + Sync) -> Result<(A, RowStats), RowsError> {
                 let Self { rows, init, step } = self;
-                let layout = Layout::new(&rows.name)?;
-                let decoder = Decoder { layout: &layout, pipeline: &rows.pipeline };
+                let shape = rows.rows.shape()?;
+                let decoder = Decoder { shape: &shape, pipeline: &rows.pipeline };
                 let (mut total, mut stats) = (None, RowStats::default());
-                rows.source.drive(rows.parser, &layout, |work: Work<'_>, batch_offset| {
+                rows.source.drive(rows.parser, &shape, |work: Work<'_>, batch_offset| {
                     let context = RowContext { batch_offset };
                     let output = (&mut total, &mut stats);
                     decoder.unordered(work, context, output, &init, &step, &merge)

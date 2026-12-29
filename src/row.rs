@@ -1,13 +1,12 @@
-//! Strict subset: returning None always means "let the full grammar decide".
-//! No token is silently ignored. A field succeeds only at a checked delimiter.
+//! Field readers for the generated decoders. The caller checks delimiters.
 use crate::Datetime;
+use crate::value::{self, Fault};
 use memchr::memchr;
 use serde::Deserialize;
 use std::borrow::Cow;
 
 /// One record of a large array of tables. Derive it next to
-/// `serde::Deserialize`, which handles every spelling that the generated
-/// decoder does not.
+/// `serde::Deserialize`. An unsupported value stops direct decoding.
 ///
 /// Fields can be booleans, integers, floats, `&str`, `String`, `Cow<str>`, local dates,
 /// `Option`, `Vec` and fixed arrays of these. Mark the struct
@@ -20,6 +19,12 @@ pub trait TomlRow<'de>: Deserialize<'de> + Send {
 
     #[doc(hidden)]
     fn read(cursor: &mut Cursor<'de>) -> Option<Self>;
+
+    /// Read `{ ... }`. Generated together with `read`.
+    #[doc(hidden)]
+    fn read_inline(cursor: &mut Cursor<'de>) -> Result<Self, Fault> {
+        Err(cursor.fault("this row type has no generated decoder"))
+    }
 }
 
 /// Names a row type independently of the lifetime it borrows for, so that
@@ -31,12 +36,14 @@ pub trait RowFamily {
 
 #[derive(Clone, Copy)]
 pub struct Cursor<'a> {
-    rest: &'a str,
+    pub(crate) rest: &'a str,
+    /// Open arrays and inline tables whose type can contain itself.
+    pub(crate) depth: u8,
 }
 
 impl<'a> Cursor<'a> {
     pub(crate) fn new(s: &'a str) -> Self {
-        Self { rest: s }
+        Self { rest: s, depth: 0 }
     }
     pub(crate) fn done(&self) -> bool {
         self.rest.is_empty()
@@ -59,7 +66,7 @@ impl<'a> Cursor<'a> {
     }
 
     #[inline]
-    fn horizontal(&mut self) {
+    pub(crate) fn horizontal(&mut self) {
         self.skip(|b| matches!(b, b' ' | b'\t'));
     }
 
@@ -111,6 +118,41 @@ impl<'a> Cursor<'a> {
     pub fn end_of_row(&mut self) -> Option<bool> {
         self.trivia()?;
         Some(self.done() || self.rest.starts_with('['))
+    }
+
+    /// Only canonical line starts are block anchors. Other spellings may
+    /// still occur within a block, where the previous row proves the start.
+    #[inline]
+    pub(crate) fn row_header(&mut self, header: &str) -> Option<()> {
+        if self.eat(header).is_some() {
+            return Some(());
+        }
+        let name = &header[2..header.len() - 2];
+        self.eat("[[")?;
+        self.horizontal();
+        if let Some(&quote @ (b'"' | b'\'')) = self.rest.as_bytes().first() {
+            if self.rest.as_bytes().starts_with(&[quote; 3])
+                || self.value::<Cow<'a, str>>()? != name
+            {
+                return None;
+            }
+        } else {
+            self.eat(name)?;
+        }
+        self.horizontal();
+        self.eat("]]")
+    }
+
+    /// A canonical assignment can still have padding before the value.
+    #[inline]
+    pub fn assignment(&mut self, prefix: &str) -> bool {
+        if self.eat(prefix).is_none() {
+            return false;
+        }
+        if self.rest.starts_with([' ', '\t']) {
+            self.horizontal();
+        }
+        true
     }
 
     /// Quoted keys are single-line strings. Only unescaping needs storage.
@@ -186,7 +228,7 @@ impl<'a> Cursor<'a> {
             .rest
             .as_bytes()
             .iter()
-            .position(|b| matches!(b, b',' | b']' | b' ' | b'\t' | b'\r' | b'\n' | b'#'))
+            .position(|b| matches!(b, b',' | b']' | b'}' | b' ' | b'\t' | b'\r' | b'\n' | b'#'))
             .unwrap_or(self.rest.len());
         let (raw, rest) = self.rest.split_at(n);
         self.rest = rest;
@@ -241,10 +283,25 @@ fn plain_text(s: &[u8], quote: u8) -> Option<usize> {
 }
 
 pub trait Field<'a>: Sized {
+    /// Completes "expected ..." in an error message.
+    const EXPECTED: &'static str = "a value of the field's type";
+
+    /// The caller checks the delimiter after the value.
     fn read(c: &mut Cursor<'a>) -> Option<Self>;
+
+    /// Like `read`, but check the delimiter and explain a failure.
+    #[inline]
+    fn take(c: &mut Cursor<'a>) -> Result<Self, Fault> {
+        c.exact(Self::EXPECTED)
+    }
 }
 
 impl<'a: 's, 's> Field<'a> for &'s str {
+    #[inline]
+    fn take(c: &mut Cursor<'a>) -> Result<Self, Fault> {
+        value::take_borrowed(c)
+    }
+
     #[inline]
     fn read(c: &mut Cursor<'a>) -> Option<Self> {
         let quote = *c.rest.as_bytes().first()?;
@@ -267,6 +324,8 @@ impl<'a: 's, 's> Field<'a> for &'s str {
 }
 
 impl<'a: 's, 's> Field<'a> for Cow<'s, str> {
+    const EXPECTED: &'static str = "a string";
+
     #[inline]
     fn read(c: &mut Cursor<'a>) -> Option<Self> {
         let quote = *c.rest.as_bytes().first()?;
@@ -282,6 +341,8 @@ impl<'a: 's, 's> Field<'a> for Cow<'s, str> {
 }
 
 impl<'a> Field<'a> for String {
+    const EXPECTED: &'static str = "a string";
+
     #[inline]
     fn read(c: &mut Cursor<'a>) -> Option<Self> {
         Some(c.value::<Cow<'a, str>>()?.into_owned())
@@ -289,6 +350,8 @@ impl<'a> Field<'a> for String {
 }
 
 impl<'a> Field<'a> for bool {
+    const EXPECTED: &'static str = "a boolean";
+
     #[inline]
     fn read(c: &mut Cursor<'a>) -> Option<Self> {
         if c.eat("true").is_some() {
@@ -300,67 +363,7 @@ impl<'a> Field<'a> for bool {
     }
 }
 
-fn decimal(s: &str) -> bool {
-    !s.is_empty()
-        && (s.len() == 1 || !s.starts_with('0'))
-        && s.as_bytes().iter().all(u8::is_ascii_digit)
-}
-
-macro_rules! integers {
-    ($($t:ty),*) => { $(impl<'a> Field<'a> for $t {
-        #[inline]
-        fn read(c: &mut Cursor<'a>) -> Option<Self> {
-            let start = *c;
-            let negative = c.negative();
-            let (value, n) = c.whole()?;
-            if n < 18 {
-                return Self::try_from(if negative { -value } else { value }).ok();
-            }
-            *c = start;
-            let raw = c.scalar();
-            let digits = raw.strip_prefix(['-', '+']).unwrap_or(raw);
-            if digits.len() > 1 && digits.starts_with('0') { return None; }
-            raw.parse().ok()
-        }
-    })* };
-}
-integers!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
-
-impl<'a> Field<'a> for f64 {
-    #[inline]
-    fn read(c: &mut Cursor<'a>) -> Option<Self> {
-        let start = *c;
-        let negative = c.negative();
-        let (whole, n) = c.whole()?;
-        let point = c.eat(".");
-        let (part, digits) = c.digits();
-        if point.is_some() && n + digits <= 15 && digits != 0 {
-            // Both operands are exact, so one division rounds correctly.
-            const POWERS: [f64; 16] = [
-                1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14,
-                1e15,
-            ];
-            let value = (whole * 10i64.pow(digits as u32) + part) as f64 / POWERS[digits];
-            return Some(if negative { -value } else { value });
-        }
-        *c = start;
-        let raw = c.scalar();
-        let (whole, part) = raw
-            .strip_prefix(['-', '+'])
-            .unwrap_or(raw)
-            .split_once('.')?;
-        if !decimal(whole) || part.is_empty() || !part.as_bytes().iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        raw.parse::<f64>().ok().filter(|v| v.is_finite())
-    }
-}
-
-impl<'a> Field<'a> for f32 {
-    fn read(c: &mut Cursor<'a>) -> Option<Self> {
-        Some(c.value::<f64>()? as f32)
-    }
-}
+mod numbers;
 
 // Fixed-width local dates are common in bulk exports. Validate all eight
 // digits together before arithmetic. The caller still checks the delimiter.
@@ -398,11 +401,22 @@ impl<'a> Field<'a> for toml::value::Date {
 impl<'a> Field<'a> for Datetime {
     #[inline]
     fn read(c: &mut Cursor<'a>) -> Option<Self> {
-        Some(Self {
-            date: Some(c.value()?),
-            time: None,
-            offset: None,
-        })
+        let start = c.rest;
+        if let Some(date) = c.value::<toml::value::Date>() {
+            let space = matches!(c.rest.as_bytes(), [b' ', b'0'..=b'9', ..]);
+            if !space && !c.rest.starts_with(['T', 't']) {
+                return Some(Self {
+                    date: Some(date),
+                    time: None,
+                    offset: None,
+                });
+            }
+            if space {
+                c.eat(" ")?;
+            }
+        }
+        c.scalar();
+        start[..start.len() - c.rest.len()].parse().ok()
     }
 }
 
@@ -410,44 +424,31 @@ impl<'a, T: Field<'a>> Field<'a> for Option<T> {
     fn read(c: &mut Cursor<'a>) -> Option<Self> {
         c.value().map(Some)
     }
+
+    #[inline]
+    fn take(c: &mut Cursor<'a>) -> Result<Self, Fault> {
+        T::take(c).map(Some)
+    }
 }
 
 impl<'a, T: Field<'a>> Field<'a> for Vec<T> {
     fn read(c: &mut Cursor<'a>) -> Option<Self> {
-        c.eat("[")?;
-        c.whitespace();
-        let mut values = Vec::new();
-        while c.eat("]").is_none() {
-            values.push(c.value()?);
-            c.whitespace();
-            if c.eat("]").is_some() {
-                break;
-            }
-            c.eat(",")?;
-            c.whitespace();
-        }
-        Some(values)
+        Self::take(c).ok()
+    }
+
+    fn take(c: &mut Cursor<'a>) -> Result<Self, Fault> {
+        value::take_vec(c)
     }
 }
 
 impl<'a, T: Field<'a>, const N: usize> Field<'a> for [T; N] {
     fn read(c: &mut Cursor<'a>) -> Option<Self> {
-        c.eat("[")?;
-        c.whitespace();
-        let mut values = [const { None }; N];
-        for (i, slot) in values.iter_mut().enumerate() {
-            if i != 0 {
-                c.eat(",")?;
-                c.whitespace();
-            }
-            *slot = Some(c.value()?);
-            c.whitespace();
-        }
-        if N > 0 && c.eat(",").is_some() {
-            c.whitespace();
-        }
-        c.eat("]")?;
-        Some(values.map(Option::unwrap))
+        Self::take(c).ok()
+    }
+
+    #[inline]
+    fn take(c: &mut Cursor<'a>) -> Result<Self, Fault> {
+        value::take_array(c)
     }
 }
 
@@ -484,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_match_the_standard_parser_or_defer() {
+    fn direct_numbers_match_the_standard_parser() {
         let mut seed = 1u64;
         for i in 0..200_000u32 {
             seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
@@ -506,13 +507,32 @@ mod tests {
         let bits = |s| read::<f64>(s).map(f64::to_bits);
         assert_eq!(bits("-0.0"), Some((-0.0f64).to_bits()));
         assert_eq!(bits("+1.50"), Some(1.5f64.to_bits()));
-        for other in ["", "-", "01", "+", "1_0", "0x1", "1e3", "--1", "1.5", "1 2"] {
+        for (raw, value) in [
+            ("1_0", 10),
+            ("0x1", 1),
+            ("0xDE_AD", 0xDEAD),
+            ("0b10_00", 8),
+            ("0o77", 63),
+        ] {
+            assert_eq!(read::<i64>(raw), Some(value));
+        }
+        for other in [
+            "", "-", "01", "+", "1__0", "0x_1", "1e3", "--1", "1.5", "1 2",
+        ] {
             assert_eq!(read::<i64>(other), None, "{other}");
         }
         for other in [
-            "1", "01.5", ".5", "1.", "1.5e3", "1.5_0", "inf", "1.5.5", "-.5",
+            "1e", "01.5", ".5", "1.", "1.e3", "1.5__0", "Inf", "1.5.5", "-.5",
         ] {
             assert_eq!(read::<f64>(other), None, "{other}");
+        }
+        for (raw, value) in [
+            ("1", 1.0),
+            ("1.5e3", 1500.),
+            ("1.5_0", 1.5),
+            ("+inf", f64::INFINITY),
+        ] {
+            assert_eq!(read::<f64>(raw), Some(value));
         }
         assert_eq!(read::<u8>("-1"), None);
         assert_eq!(read::<u8>("256"), None);

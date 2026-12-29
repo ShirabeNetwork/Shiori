@@ -7,7 +7,6 @@
 use super::RowsError;
 use crate::split::{Cuts, Walk};
 use memchr::{memchr, memmem, memmem::Finder};
-use toml::de::DeValue;
 
 /// The canonical spelling of the repeated table header.
 pub(crate) struct Layout {
@@ -28,7 +27,10 @@ impl Layout {
         let marker = format!("\n[[{name}]]");
         Ok(Self {
             finder: Finder::new(&marker).into_owned(),
-            ambiguous: DeValue::parse(name).is_ok(),
+            // Every bare key that can also be a TOML value is a number,
+            // date or one of these literals. A false positive only costs a walk.
+            ambiguous: matches!(name.as_bytes()[0], b'0'..=b'9' | b'-')
+                || matches!(name, "true" | "false" | "nan" | "inf"),
             marker,
         })
     }

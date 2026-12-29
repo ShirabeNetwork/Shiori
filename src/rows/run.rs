@@ -1,8 +1,8 @@
 //! Schedule proven blocks. Tasks synchronize once per block, never per row.
-use super::block::{Block, Decoder, Window, each_row};
+use super::block::{Block, Decoder, Progress, Window};
 use super::source::Work;
-use super::{BoxError, Pipeline, RowContext, RowStats, RowsError};
-use crate::split::Cuts;
+use super::{BoxError, Pipeline, RowContext, RowStats, RowsError, Shape};
+use crate::inline;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -13,52 +13,57 @@ const LOOKAHEAD: usize = 3;
 impl<P> Decoder<'_, P> {
     /// Block boundaries, or `None` to decode on the calling thread. That
     /// needs no proof in advance: each record's end is established on the way.
-    fn divide<'w, 'a>(&self, work: &'w Work<'a>) -> Option<(&'w Window<'a>, Cuts)> {
-        let Work::Rows(window) = work else {
-            return None;
-        };
+    fn divide<'a>(&self, work: &mut Work<'a>) -> Option<(Window<'a>, Blocks)> {
+        let Work(window, known) = work;
         let bytes = window.bytes();
         if (bytes.len() - window.from) / window.block < 2 || rayon::current_num_threads() == 1 {
             return None;
         }
-        let cuts = self
-            .layout
-            .cuts(bytes, window.from, window.last, window.block);
-        Some((window, cuts))
+        let (from, last, block) = (window.from, window.last, window.block);
+        let blocks = match self.shape {
+            Shape::Tables(layout) => {
+                let cuts = layout.cuts(bytes, from, last, block);
+                Blocks {
+                    starts: cuts.starts,
+                    progress: Progress {
+                        end: cuts.end,
+                        closed: false,
+                    },
+                }
+            }
+            Shape::Inline(_) => known
+                .take()
+                .unwrap_or_else(|| inline::cuts(bytes, from, last, block))
+                .into(),
+        };
+        Some((*window, blocks))
     }
 
     fn sequential<'a>(
         &self,
         work: Work<'a>,
         stats: &mut RowStats,
-        mut sink: impl FnMut(P::Item) -> Result<(), BoxError>,
-    ) -> Result<usize, RowsError>
+        sink: impl FnMut(P::Item) -> Result<(), BoxError>,
+    ) -> Result<Progress, RowsError>
     where
         P: Pipeline<'a>,
     {
         stats.blocks += 1;
-        let window = match work {
-            Work::Rows(window) => window,
-            Work::Parsed(window, rows) => {
-                each_row(&window, Some(rows), 0, |row| {
-                    stats.rows += 1;
-                    stats.general_rows += 1;
-                    match self.pipeline.apply(row) {
-                        Some(item) => sink(item).map_err(RowsError::Consumer),
-                        None => Ok(()),
-                    }
-                })?;
-                return Ok(window.bytes().len());
-            }
-        };
+        let Work(window, _) = work;
         let bytes = window.bytes();
-        let end = if window.last {
-            bytes.len()
-        } else {
-            match self.layout.last_candidate(bytes, window.from) {
-                Some(end) => end,
-                None => return Ok(window.from),
+        let end = match self.shape {
+            Shape::Tables(layout) if !window.last => {
+                match layout.last_candidate(bytes, window.from) {
+                    Some(end) => end,
+                    None => {
+                        return Ok(Progress {
+                            end: window.from,
+                            closed: false,
+                        });
+                    }
+                }
             }
+            _ => bytes.len(),
         };
         let block = Block {
             range: window.from..end,
@@ -72,18 +77,18 @@ impl<P> Decoder<'_, P> {
     /// Partial results are merged into `total` in source order.
     pub fn unordered<'a, A: Send>(
         &self,
-        work: Work<'a>,
+        mut work: Work<'a>,
         context: RowContext,
         (total, stats): (&mut Option<A>, &mut RowStats),
         init: &(impl Fn() -> A + Sync),
         step: &(impl Fn(&mut A, RowContext, P::Item) -> Result<(), BoxError> + Sync),
         merge: &(impl Fn(A, A) -> A + Sync),
-    ) -> Result<usize, RowsError>
+    ) -> Result<Progress, RowsError>
     where
         P: Pipeline<'a>,
     {
         stats.batches += 1;
-        let Some((window, cuts)) = self.divide(&work) else {
+        let Some((window, blocks)) = self.divide(&mut work) else {
             let acc = total.get_or_insert_with(init);
             return self.sequential(work, stats, |row| step(acc, context, row));
         };
@@ -98,13 +103,13 @@ impl<P> Decoder<'_, P> {
             error: None,
         };
         let failed = AtomicBool::new(false);
-        let result = (0..cuts.starts.len())
+        let result = (0..blocks.starts.len())
             .into_par_iter()
             .fold(empty, |mut part: Partial<A>, i| {
                 if !failed.load(Ordering::Relaxed) {
                     let acc = part.acc.get_or_insert_with(init);
                     part.stats.blocks += 1;
-                    let result = self.decode(window, cuts.block(i), &mut part.stats, |row| {
+                    let result = self.decode(&window, blocks.block(i), &mut part.stats, |row| {
                         step(acc, context, row)
                     });
                     if let Err(error) = result {
@@ -125,7 +130,7 @@ impl<P> Decoder<'_, P> {
         }
         stats.add(result.stats);
         *total = join(total.take(), result.acc, merge);
-        Ok(cuts.end)
+        Ok(blocks.progress)
     }
 
     /// Consume on the calling thread in source order while workers decode
@@ -134,23 +139,23 @@ impl<P> Decoder<'_, P> {
     /// next block, the caller decodes a later one instead of waiting.
     pub fn ordered<'a>(
         &self,
-        work: Work<'a>,
+        mut work: Work<'a>,
         stats: &mut RowStats,
         mut sink: impl FnMut(P::Item) -> Result<(), BoxError>,
-    ) -> Result<usize, RowsError>
+    ) -> Result<Progress, RowsError>
     where
         P: Pipeline<'a>,
     {
         stats.batches += 1;
-        let Some((window, cuts)) = self.divide(&work) else {
+        let Some((window, blocks)) = self.divide(&mut work) else {
             return self.sequential(work, stats, sink);
         };
         let threads = rayon::current_num_threads();
         let workers = threads - usize::from(rayon::current_thread_index().is_some());
-        let queue = Queue::new(cuts.starts.len(), workers, threads * LOOKAHEAD);
+        let queue = Queue::new(blocks.starts.len(), workers, threads * LOOKAHEAD);
         let ahead = |i, mut rows: Vec<P::Item>| {
             let mut stats = RowStats::default();
-            let result = self.decode(window, cuts.block(i), &mut stats, |row| {
+            let result = self.decode(&window, blocks.block(i), &mut stats, |row| {
                 rows.push(row);
                 Ok(())
             });
@@ -173,7 +178,7 @@ impl<P> Decoder<'_, P> {
         rayon::in_place_scope(|scope| {
             // Workers stop at their next claim if the consumer leaves early.
             let _close = CloseOnDrop(&queue);
-            for i in 0..cuts.starts.len() {
+            for i in 0..blocks.starts.len() {
                 loop {
                     let (next, hire) = queue.next(i);
                     for _ in 0..hire {
@@ -191,7 +196,7 @@ impl<P> Decoder<'_, P> {
                             queue.recycle(done.rows);
                         }
                         Next::Unclaimed => {
-                            self.decode(window, cuts.block(i), stats, &mut sink)?;
+                            self.decode(&window, blocks.block(i), stats, &mut sink)?;
                         }
                         Next::Ahead(j, rows) => {
                             ahead(j, rows);
@@ -205,8 +210,8 @@ impl<P> Decoder<'_, P> {
                     break;
                 }
             }
-            stats.blocks += cuts.starts.len() as u64;
-            Ok(cuts.end)
+            stats.blocks += blocks.starts.len() as u64;
+            Ok(blocks.progress)
         })
     }
 }
@@ -218,9 +223,28 @@ fn join<A>(a: Option<A>, b: Option<A>, merge: impl Fn(A, A) -> A) -> Option<A> {
     }
 }
 
-impl Cuts {
+/// Proven starts of independent tasks, for either shape.
+struct Blocks {
+    starts: Vec<usize>,
+    progress: Progress,
+}
+
+impl From<inline::Cuts> for Blocks {
+    fn from(cuts: inline::Cuts) -> Self {
+        Self {
+            starts: cuts.starts,
+            progress: Progress {
+                end: cuts.end,
+                closed: cuts.closed,
+            },
+        }
+    }
+}
+
+impl Blocks {
     fn block(&self, i: usize) -> Block {
-        let end = self.starts.get(i + 1).copied().unwrap_or(self.end);
+        let end = self.starts.get(i + 1).copied();
+        let end = end.unwrap_or(self.progress.end);
         Block {
             range: self.starts[i]..end,
             limit: end,

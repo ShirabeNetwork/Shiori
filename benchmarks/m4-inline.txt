@@ -1,0 +1,160 @@
+shape=plain verified rows=624206 hits=332909 bytes=67108864 memory=RowStats { rows: 624206, general_rows: 0, blocks: 255, batches: 1 } stream=RowStats { rows: 624206, general_rows: 0, blocks: 1920, batches: 8 }
+spanner t=1 n=624206 bytes=67108864 locked=true rounds=3 median=111.397ms cpu/wall=1.00
+peak_rss_bytes=564035584
+serde t=1 n=624206 bytes=67108864 locked=true rounds=3 median=733.099ms cpu/wall=0.98
+peak_rss_bytes=2523987968
+pass=1
+vec t=1 n=624206 bytes=67108864 locked=true rounds=7 median=49.366ms cpu/wall=1.00
+peak_rss_bytes=142442496
+split t=1 n=624206 bytes=67108864 locked=true rounds=7 median=105.554ms cpu/wall=1.00
+peak_rss_bytes=754499584
+count t=1 n=332909 bytes=67108864 locked=true rounds=7 median=76.742ms cpu/wall=1.00
+peak_rss_bytes=69435392
+stream-count t=1 n=332909 bytes=67108864 locked=false rounds=7 median=48.927ms cpu/wall=1.00
+peak_rss_bytes=19316736
+vec t=4 n=624206 bytes=67108864 locked=true rounds=7 median=13.921ms cpu/wall=3.68
+peak_rss_bytes=158613504
+split t=4 n=624206 bytes=67108864 locked=true rounds=7 median=31.437ms cpu/wall=3.80
+peak_rss_bytes=760037376
+count t=4 n=332909 bytes=67108864 locked=true rounds=7 median=20.683ms cpu/wall=3.95
+peak_rss_bytes=69550080
+stream-count t=4 n=332909 bytes=67108864 locked=false rounds=7 median=22.509ms cpu/wall=3.87
+peak_rss_bytes=19496960
+vec t=10 n=624206 bytes=67108864 locked=true rounds=7 median=8.993ms cpu/wall=8.22
+peak_rss_bytes=172621824
+split t=10 n=624206 bytes=67108864 locked=true rounds=7 median=23.911ms cpu/wall=9.06
+peak_rss_bytes=798654464
+count t=10 n=332909 bytes=67108864 locked=true rounds=7 median=11.798ms cpu/wall=9.76
+peak_rss_bytes=69959680
+stream-count t=10 n=332909 bytes=67108864 locked=false rounds=7 median=13.637ms cpu/wall=9.25
+peak_rss_bytes=19939328
+pass=2
+vec t=4 n=624206 bytes=67108864 locked=true rounds=7 median=13.844ms cpu/wall=3.69
+peak_rss_bytes=157483008
+split t=4 n=624206 bytes=67108864 locked=true rounds=7 median=30.996ms cpu/wall=3.77
+peak_rss_bytes=756482048
+count t=4 n=332909 bytes=67108864 locked=true rounds=7 median=20.591ms cpu/wall=3.97
+peak_rss_bytes=69582848
+stream-count t=4 n=332909 bytes=67108864 locked=false rounds=7 median=22.505ms cpu/wall=3.88
+peak_rss_bytes=19447808
+vec t=10 n=624206 bytes=67108864 locked=true rounds=7 median=8.807ms cpu/wall=8.32
+peak_rss_bytes=167346176
+split t=10 n=624206 bytes=67108864 locked=true rounds=7 median=22.890ms cpu/wall=8.87
+peak_rss_bytes=794001408
+count t=10 n=332909 bytes=67108864 locked=true rounds=7 median=12.368ms cpu/wall=9.12
+peak_rss_bytes=69943296
+stream-count t=10 n=332909 bytes=67108864 locked=false rounds=7 median=14.211ms cpu/wall=8.92
+peak_rss_bytes=19939328
+vec t=1 n=624206 bytes=67108864 locked=true rounds=7 median=48.136ms cpu/wall=1.00
+peak_rss_bytes=142426112
+split t=1 n=624206 bytes=67108864 locked=true rounds=7 median=107.937ms cpu/wall=1.00
+peak_rss_bytes=756236288
+count t=1 n=332909 bytes=67108864 locked=true rounds=7 median=77.399ms cpu/wall=1.00
+peak_rss_bytes=69419008
+stream-count t=1 n=332909 bytes=67108864 locked=false rounds=7 median=49.535ms cpu/wall=1.00
+peak_rss_bytes=19316736
+pass=3
+vec t=10 n=624206 bytes=67108864 locked=true rounds=7 median=8.920ms cpu/wall=8.36
+peak_rss_bytes=170180608
+split t=10 n=624206 bytes=67108864 locked=true rounds=7 median=22.684ms cpu/wall=8.97
+peak_rss_bytes=779386880
+count t=10 n=332909 bytes=67108864 locked=true rounds=7 median=11.925ms cpu/wall=9.53
+peak_rss_bytes=69959680
+stream-count t=10 n=332909 bytes=67108864 locked=false rounds=7 median=13.658ms cpu/wall=9.26
+peak_rss_bytes=19972096
+vec t=1 n=624206 bytes=67108864 locked=true rounds=7 median=48.036ms cpu/wall=1.00
+peak_rss_bytes=142458880
+split t=1 n=624206 bytes=67108864 locked=true rounds=7 median=110.008ms cpu/wall=1.00
+peak_rss_bytes=732610560
+count t=1 n=332909 bytes=67108864 locked=true rounds=7 median=77.963ms cpu/wall=1.00
+peak_rss_bytes=69435392
+stream-count t=1 n=332909 bytes=67108864 locked=false rounds=7 median=49.225ms cpu/wall=1.00
+peak_rss_bytes=19333120
+vec t=4 n=624206 bytes=67108864 locked=true rounds=7 median=13.916ms cpu/wall=3.68
+peak_rss_bytes=160841728
+split t=4 n=624206 bytes=67108864 locked=true rounds=7 median=32.517ms cpu/wall=3.78
+peak_rss_bytes=762363904
+count t=4 n=332909 bytes=67108864 locked=true rounds=7 median=20.957ms cpu/wall=3.95
+peak_rss_bytes=69550080
+stream-count t=4 n=332909 bytes=67108864 locked=false rounds=7 median=22.518ms cpu/wall=3.86
+peak_rss_bytes=19464192
+shape=escaped verified rows=534939 hits=285301 bytes=67108864 memory=RowStats { rows: 534939, general_rows: 0, blocks: 255, batches: 1 } stream=RowStats { rows: 534939, general_rows: 0, blocks: 1920, batches: 8 }
+spanner t=1 n=534939 bytes=67108864 locked=true rounds=3 median=106.221ms cpu/wall=1.00
+peak_rss_bytes=569671680
+serde t=1 n=534939 bytes=67108864 locked=true rounds=3 median=684.773ms cpu/wall=0.97
+peak_rss_bytes=2264825856
+pass=1
+vec t=1 n=534939 bytes=67108864 locked=true rounds=7 median=70.664ms cpu/wall=1.00
+peak_rss_bytes=159137792
+split t=1 n=534939 bytes=67108864 locked=true rounds=7 median=107.412ms cpu/wall=1.00
+peak_rss_bytes=732135424
+count t=1 n=285301 bytes=67108864 locked=true rounds=7 median=98.695ms cpu/wall=1.00
+peak_rss_bytes=69451776
+stream-count t=1 n=285301 bytes=67108864 locked=false rounds=7 median=73.409ms cpu/wall=1.00
+peak_rss_bytes=19333120
+vec t=4 n=534939 bytes=67108864 locked=true rounds=7 median=34.311ms cpu/wall=3.44
+peak_rss_bytes=175095808
+split t=4 n=534939 bytes=67108864 locked=true rounds=7 median=32.295ms cpu/wall=3.82
+peak_rss_bytes=757383168
+count t=4 n=285301 bytes=67108864 locked=true rounds=7 median=27.735ms cpu/wall=3.98
+peak_rss_bytes=69746688
+stream-count t=4 n=285301 bytes=67108864 locked=false rounds=7 median=27.401ms cpu/wall=3.89
+peak_rss_bytes=19562496
+vec t=10 n=534939 bytes=67108864 locked=true rounds=7 median=17.140ms cpu/wall=6.34
+peak_rss_bytes=186826752
+split t=10 n=534939 bytes=67108864 locked=true rounds=7 median=23.227ms cpu/wall=8.91
+peak_rss_bytes=787234816
+count t=10 n=285301 bytes=67108864 locked=true rounds=7 median=20.928ms cpu/wall=8.93
+peak_rss_bytes=70156288
+stream-count t=10 n=285301 bytes=67108864 locked=false rounds=7 median=21.832ms cpu/wall=8.43
+peak_rss_bytes=20168704
+pass=2
+vec t=4 n=534939 bytes=67108864 locked=true rounds=7 median=34.245ms cpu/wall=3.42
+peak_rss_bytes=177045504
+split t=4 n=534939 bytes=67108864 locked=true rounds=7 median=32.260ms cpu/wall=3.79
+peak_rss_bytes=747831296
+count t=4 n=285301 bytes=67108864 locked=true rounds=7 median=29.582ms cpu/wall=3.75
+peak_rss_bytes=69713920
+stream-count t=4 n=285301 bytes=67108864 locked=false rounds=7 median=30.510ms cpu/wall=3.82
+peak_rss_bytes=19562496
+vec t=10 n=534939 bytes=67108864 locked=true rounds=7 median=16.802ms cpu/wall=6.40
+peak_rss_bytes=189366272
+split t=10 n=534939 bytes=67108864 locked=true rounds=7 median=23.306ms cpu/wall=9.10
+peak_rss_bytes=773570560
+count t=10 n=285301 bytes=67108864 locked=true rounds=7 median=18.160ms cpu/wall=9.63
+peak_rss_bytes=70090752
+stream-count t=10 n=285301 bytes=67108864 locked=false rounds=7 median=20.505ms cpu/wall=9.36
+peak_rss_bytes=20070400
+vec t=1 n=534939 bytes=67108864 locked=true rounds=7 median=72.338ms cpu/wall=1.00
+peak_rss_bytes=159088640
+split t=1 n=534939 bytes=67108864 locked=true rounds=7 median=109.126ms cpu/wall=1.00
+peak_rss_bytes=732151808
+count t=1 n=285301 bytes=67108864 locked=true rounds=7 median=98.115ms cpu/wall=1.00
+peak_rss_bytes=69451776
+stream-count t=1 n=285301 bytes=67108864 locked=false rounds=7 median=72.797ms cpu/wall=1.00
+peak_rss_bytes=19333120
+pass=3
+vec t=10 n=534939 bytes=67108864 locked=true rounds=7 median=17.129ms cpu/wall=6.45
+peak_rss_bytes=189513728
+split t=10 n=534939 bytes=67108864 locked=true rounds=7 median=23.755ms cpu/wall=8.82
+peak_rss_bytes=788004864
+count t=10 n=285301 bytes=67108864 locked=true rounds=7 median=18.584ms cpu/wall=8.76
+peak_rss_bytes=70090752
+stream-count t=10 n=285301 bytes=67108864 locked=false rounds=7 median=21.488ms cpu/wall=8.57
+peak_rss_bytes=20086784
+vec t=1 n=534939 bytes=67108864 locked=true rounds=7 median=71.085ms cpu/wall=1.00
+peak_rss_bytes=159121408
+split t=1 n=534939 bytes=67108864 locked=true rounds=7 median=111.347ms cpu/wall=1.00
+peak_rss_bytes=732135424
+count t=1 n=285301 bytes=67108864 locked=true rounds=7 median=99.790ms cpu/wall=1.00
+peak_rss_bytes=69435392
+stream-count t=1 n=285301 bytes=67108864 locked=false rounds=7 median=73.280ms cpu/wall=1.00
+peak_rss_bytes=19316736
+vec t=4 n=534939 bytes=67108864 locked=true rounds=7 median=33.959ms cpu/wall=3.46
+peak_rss_bytes=168935424
+split t=4 n=534939 bytes=67108864 locked=true rounds=7 median=32.693ms cpu/wall=3.83
+peak_rss_bytes=795983872
+count t=4 n=285301 bytes=67108864 locked=true rounds=7 median=26.108ms cpu/wall=3.93
+peak_rss_bytes=69664768
+stream-count t=4 n=285301 bytes=67108864 locked=false rounds=7 median=30.248ms cpu/wall=3.87
+peak_rss_bytes=19628032

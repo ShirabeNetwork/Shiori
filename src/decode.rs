@@ -1,10 +1,11 @@
 use crate::{
-    Chunks, Input, Parser, Path, Stats, Table, TomlDecode, Value,
-    row::{Cursor, Field},
+    Chunks, Error, Input, Parser, Path, Stats, Table, TomlDecode, Value,
+    row::Cursor,
     rows::scan::Layout,
     split::{self, Walk},
 };
-use memchr::{memmem, memrchr};
+use memchr::memmem;
+use rayon::prelude::*;
 use serde::Deserialize;
 use std::{borrow::Cow, collections::BTreeMap};
 use toml::{
@@ -45,32 +46,57 @@ fn start(bytes: &[u8], marker: &[u8]) -> Option<usize> {
     } else {
         0
     };
-    if bytes[bom..].starts_with(&marker[1..]) {
-        return Some(bom);
+    let probe = &bytes[..bytes.len().min(1024 * 1024)];
+    let mut pos = bom;
+    while pos < probe.len() {
+        if probe[pos..].starts_with(&marker[1..]) {
+            return Some(pos);
+        }
+        pos = crate::inline::skip_line(probe, pos);
     }
-    memmem::find(&bytes[..bytes.len().min(1024 * 1024)], marker).map(|pos| pos + 1)
+    None
+}
+
+/// `Error` has no public way to set a span. A deserializer adds the span of
+/// its value to an error without one, so let it reject a constructed value.
+pub(crate) fn spanned(at: usize, message: impl std::fmt::Display) -> Error {
+    struct Reject<'m>(&'m dyn std::fmt::Display);
+    impl<'de> serde::de::Visitor<'de> for Reject<'_> {
+        type Value = Error;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            self.0.fmt(f)
+        }
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Error, E> {
+            Err(E::custom(self.0))
+        }
+    }
+    let value = toml::Spanned::new(at..at, DeValue::Boolean(false));
+    match serde::Deserializer::deserialize_any(ValueDeserializer::from(value), Reject(&message)) {
+        Ok(error) | Err(error) => error,
+    }
 }
 
 fn direct_rows<'a, T>(
     s: &'a str,
+    base: usize,
     header: &str,
     read: &impl Fn(&mut Cursor<'a>) -> Option<T>,
-) -> Option<Vec<T>> {
+) -> Result<Vec<T>, Error> {
     let mut c = Cursor::new(s);
-    c.trivia()?;
-    if c.done() {
-        return Some(Vec::new());
-    }
+    let at = |c: &Cursor<'_>| base + s.len() - c.remaining();
     let mut rows = Vec::with_capacity((s.len() / 128).min(8192));
     while !c.done() {
-        c.eat(header)?;
-        c.line_end()?;
-        rows.push(read(&mut c)?);
-        if !c.end_of_row()? {
-            return None;
+        c.row_header(header)
+            .and_then(|_| c.line_end())
+            .ok_or_else(|| spanned(at(&c), format!("expected {header}")))?;
+        let row = read(&mut c)
+            .ok_or_else(|| spanned(at(&c), "invalid or unsupported field in a direct row"))?;
+        if c.end_of_row() != Some(true) {
+            return Err(spanned(at(&c), "unexpected text after the row"));
         }
+        rows.push(row);
     }
-    Some(rows)
+    Ok(rows)
 }
 
 // Rebase Serde's Spanned<T> values and keys into the original blob before
@@ -115,25 +141,39 @@ fn one_key<'a, T: Deserialize<'a>>(s: &'a str, name: &str, base: usize) -> Optio
 /// Use the same proven record boundaries as the callback API, including
 /// when multiline strings contain header text. A secondary root anywhere
 /// in a shard invalidates this plan.
-pub fn rows<'a, D: Deserialize<'a>, T: Deserialize<'a> + Send>(
+pub fn rows<'a, D: Deserialize<'a>, T: crate::TomlRow<'a>>(
     input: Input<'a>,
     parser: Parser,
     name: &'a str,
-    read: impl Fn(&mut Cursor<'a>) -> Option<T> + Sync,
-) -> Option<(D, Chunks<T>, Stats)> {
-    decode_rows::<D, T, true>(input, parser, name, read)
+) -> Result<(D, Chunks<T>, Stats), Error> {
+    if !T::DIRECT {
+        return serde_rows(input, parser, name);
+    }
+    decode_rows(input, parser, name, Path::Direct, |s, base, header| {
+        direct_rows(s, base, header, &T::read)
+    })
 }
 
-// A generic toml::Value retains no source spans. For that known output,
-// avoid rebuilding the entire temporary syntax tree to rebase its spans.
-// User Deserialize implementations must still see absolute file offsets.
-fn decode_rows<'a, D: Deserialize<'a>, T: Deserialize<'a> + Send, const REBASE_SPANS: bool>(
+/// Explicit full grammar for each block. Generated rows never call this
+/// after a failed direct read. Spans are relative to the original document.
+pub fn serde_rows<'a, D: Deserialize<'a>, T: Deserialize<'a> + Send>(
     input: Input<'a>,
     parser: Parser,
     name: &'a str,
-    read: impl Fn(&mut Cursor<'a>) -> Option<T> + Sync,
-) -> Option<(D, Chunks<T>, Stats)> {
-    let layout = Layout::new(name).ok()?;
+) -> Result<(D, Chunks<T>, Stats), Error> {
+    decode_rows(input, parser, name, Path::BlockParser, |s, base, _| {
+        one_key(s, name, base).ok_or_else(|| spanned(base, "invalid Serde row block"))
+    })
+}
+
+fn decode_rows<'a, D: Deserialize<'a>, T: Send>(
+    input: Input<'a>,
+    parser: Parser,
+    name: &'a str,
+    path: Path,
+    decode: impl Fn(&'a str, usize, &str) -> Result<Vec<T>, Error> + Sync,
+) -> Result<(D, Chunks<T>, Stats), Error> {
+    let layout = Layout::new(name).map_err(|e| spanned(0, e))?;
     let header = layout.header();
     let bytes = input.bytes();
     let probe = &bytes[..bytes.len().min(1024 * 1024)];
@@ -143,209 +183,167 @@ fn decode_rows<'a, D: Deserialize<'a>, T: Deserialize<'a> + Send, const REBASE_S
         0
     };
     let Walk::Boundary(at) = layout.follow(probe, bom, bom) else {
-        return None;
+        return Err(spanned(
+            0,
+            format!("expected {header} at a line start in the first MiB"),
+        ));
     };
-    let doc = prefix(input.text(0..at)?, name, DeValue::Array(DeArray::new()))?;
+    let prefix_text = input
+        .text(0..at)
+        .ok_or_else(|| spanned(0, "invalid UTF-8 in metadata"))?;
+    let doc = prefix(prefix_text, name, DeValue::Array(DeArray::new()))
+        .ok_or_else(|| spanned(0, "invalid metadata or conflicting array definition"))?;
     let cuts = layout.cuts(bytes, at, true, parser.block_bytes);
-    let blocks = cuts.decode(input, |s, base| {
-        if let Some(rows) = direct_rows(s, header, &read) {
-            return Some((rows, false));
-        }
-        // Unusual scalars, nested tables or custom Serde behavior.
-        let offset = if REBASE_SPANS { base } else { 0 };
-        Some((one_key::<Vec<T>>(s, name, offset)?, true))
-    })?;
-    let general = blocks.iter().filter(|(_, slow)| *slow).count();
+    let blocks = cuts.decode(input, |s, base| decode(s, base, header))?;
     let stats = Stats {
         blocks: blocks.len(),
-        general_blocks: general,
-        path: if general == 0 {
-            Path::Direct
+        general_blocks: if path == Path::Direct {
+            0
         } else {
-            Path::BlockParser
+            blocks.len()
         },
+        path,
     };
-    Some((
-        doc,
-        Chunks(blocks.into_iter().map(|b| b.0).collect()),
-        stats,
-    ))
+    Ok((doc, Chunks(blocks), stats))
 }
 
-/// Fast path for a trailing root array. Every interior cut is immediately
-/// after a consumed comma. Comments are deliberately excluded here: the
-/// end of a fragment cannot be allowed to terminate an unfinished comment.
-pub fn array<'a, D: Deserialize<'a>, T: Field<'a> + Send>(
-    input: Input<'a>,
-    parser: Parser,
-    name: &'static str,
-) -> Option<(D, Chunks<T>, Stats)> {
-    if !bare(name) {
-        return None;
-    }
-    let bytes = input.bytes();
-    // The target key must still be in the root. Reject any earlier line
-    // that might be a table header, even inside a multiline value.
-    let mut at = if bytes.starts_with(b"\xef\xbb\xbf") {
-        3
-    } else {
-        0
-    };
-    let probe = &bytes[..bytes.len().min(1024 * 1024)];
-    loop {
-        while matches!(probe.get(at), Some(b' ' | b'\t')) {
-            at += 1;
-        }
-        let line = probe.get(at..)?;
-        if line.starts_with(name.as_bytes())
-            && matches!(line.get(name.len()), Some(b' ' | b'\t' | b'='))
-        {
-            break;
-        }
-        if line.starts_with(b"[") {
-            return None;
-        }
-        at += memchr::memchr(b'\n', line)? + 1;
-    }
-    let mut first = &bytes[at + name.len()..];
-    let horizontal = |b: &u8| matches!(b, b' ' | b'\t');
-    while first.first().is_some_and(horizontal) {
-        first = &first[1..];
-    }
-    first = first.strip_prefix(b"=")?;
-    while first.first().is_some_and(horizontal) {
-        first = &first[1..];
-    }
-    first = first.strip_prefix(b"[")?;
-    let close = memrchr(b']', bytes)?;
-    let mut tail = Cursor::new(input.text(close + 1..bytes.len())?);
-    tail.trivia()?;
-    if !tail.done() {
-        return None;
-    }
-    let doc = prefix(input.text(0..at)?, name, DeValue::Array(DeArray::new()))?;
-    let body = bytes.len() - first.len()..close;
-    let parts = split::commas(input, body, parser, |s, _| {
-        let mut c = Cursor::new(s);
-        c.whitespace();
-        let mut result = Vec::new();
-        while !c.done() {
-            result.push(c.value::<T>()?);
-            c.whitespace();
-            if c.done() {
-                break;
-            }
-            c.eat(",")?;
-            c.whitespace();
-        }
-        Some(result)
-    })?;
-    let stats = Stats {
-        path: Path::Direct,
-        blocks: parts.len(),
-        general_blocks: 0,
-    };
-    Some((doc, Chunks(parts), stats))
-}
-
-/// Only merge disjoint subtrees of [name.child]. Duplicate child names
-/// may represent either valid later subtables or invalid redefinitions.
+/// Explicit map plan. A shared subtree requires document-wide TOML semantics
+/// and must be requested separately by the caller.
 pub fn tables<'a, D: Deserialize<'a>, T: Deserialize<'a> + Send>(
     input: Input<'a>,
     parser: Parser,
     name: &'static str,
-) -> Option<(D, BTreeMap<String, T>, Stats)> {
+    set: impl FnOnce(&mut D, BTreeMap<String, T>),
+) -> Result<(D, Stats), Error> {
     if !bare(name) {
-        return None;
+        return Err(spanned(0, "the table name must be a bare key"));
     }
     let marker = format!("\n[{name}.");
     let bytes = input.bytes();
-    let at = start(bytes, marker.as_bytes())?;
-    let doc = prefix(input.text(0..at)?, name, DeValue::Table(DeTable::new()))?;
-    let parts = split::lines(
-        input,
-        at..bytes.len(),
-        parser,
-        marker.as_bytes(),
-        |s, base| {
-            // An explicit [name] parent in two fragments could otherwise be
-            // redefined even though their child sets are disjoint.
-            if !s.starts_with(&marker[1..])
-                || s.lines().any(|line| {
-                    let line = line.trim_start_matches([' ', '\t']);
-                    line.starts_with('[') && !line.starts_with(&marker[1..])
-                })
-            {
-                return None;
+    let at = start(bytes, marker.as_bytes())
+        .ok_or_else(|| spanned(0, format!("expected [{name}.child] in the first MiB")))?;
+    let prefix_text = input
+        .text(0..at)
+        .ok_or_else(|| spanned(0, "invalid UTF-8 in metadata"))?;
+    let mut doc = prefix(prefix_text, name, DeValue::Table(DeTable::new()))
+        .ok_or_else(|| spanned(0, "invalid metadata or conflicting map definition"))?;
+    let cuts = split::table_cuts(bytes, at, parser.block_bytes, marker.as_bytes());
+    let parts = cuts.decode(input, |s, base| {
+        // An explicit [name] parent in two blocks could otherwise be
+        // redefined even though their child sets are disjoint.
+        let mut pos = 0;
+        while pos < s.len() {
+            let line = s[pos..].trim_start_matches([' ', '\t']);
+            if line.starts_with('[') && !line.starts_with(&marker[1..]) {
+                return Err(spanned(
+                    base + pos,
+                    format!("expected an independent [{name}.child] table"),
+                ));
             }
-            one_key::<BTreeMap<String, T>>(s, name, base)
-        },
-    )?;
+            pos = crate::inline::skip_line(s.as_bytes(), pos);
+        }
+        let part = one_key::<BTreeMap<String, T>>(s, name, base)
+            .ok_or_else(|| spanned(base, "invalid table block"))?;
+        Ok((base, part))
+    })?;
     let stats = Stats {
         path: Path::Tables,
         blocks: parts.len(),
         general_blocks: parts.len(),
     };
-    // Bulk-build from ordered runs instead of a separate tree lookup per
-    // entry. If any two runs share a key, defer to document-wide semantics.
-    let expected: usize = parts.iter().map(BTreeMap::len).sum();
-    let mut entries = Vec::with_capacity(expected);
-    for part in parts {
-        entries.extend(part);
+    let mut map = BTreeMap::new();
+    for (base, part) in parts {
+        for (key, value) in part {
+            if map.insert(key, value).is_some() {
+                return Err(spanned(
+                    base,
+                    "a child table spans multiple blocks or was defined twice",
+                ));
+            }
+        }
     }
-    let map: BTreeMap<_, _> = entries.into_iter().collect();
-    (map.len() == expected).then_some((doc, map, stats))
+    set(&mut doc, map);
+    Ok((doc, stats))
+}
+
+// A dynamic tree or an explicit grammar plan can require document-wide
+// semantics. No generated direct plan calls this function.
+fn grammar<'de, D: Deserialize<'de>>(input: Input<'de>) -> Result<(D, Stats), Error> {
+    let doc = match input {
+        Input::Text(s) => toml::from_str(s),
+        Input::Bytes(b) => toml::from_slice(b),
+    }?;
+    Ok((
+        doc,
+        Stats {
+            path: Path::Reference,
+            blocks: 1,
+            general_blocks: 1,
+        },
+    ))
+}
+
+// A dynamic tree explicitly requests the full grammar. Decide the scope
+// *before* parsing. Only a homogeneous array of tables can be split without
+// a general-purpose merge. A conservative miss just chooses one block.
+fn repeated_key(input: Input<'_>, parser: Parser) -> Option<&str> {
+    let bytes = input.bytes();
+    if bytes.len() < 2 * 256 * 1024 || bytes.len() / parser.block_bytes < 2 {
+        return None;
+    }
+    let pos = start(bytes, b"\n[[")?;
+    let from = pos + 2;
+    let n = memmem::find(&bytes[from..bytes.len().min(from + 256)], b"]]")?;
+    let key = input.text(from..from + n)?;
+    let layout = Layout::new(key).ok()?;
+    // Earlier tables might already define the same array with a quoted
+    // spelling. Decide on a single scope before parsing any metadata.
+    if memchr::memchr(b'[', &bytes[..pos]).is_some() || pos + layout.header().len() > 1024 * 1024 {
+        return None;
+    }
+    let header = layout.header().as_bytes();
+    let size = parser.block_bytes.max(64 * 1024);
+    let homogeneous = bytes[pos..].par_chunks(size).enumerate().all(|(i, part)| {
+        memchr::memchr_iter(b'\n', part).all(|n| {
+            let line = &bytes[pos + i * size + n + 1..];
+            let skip = line
+                .iter()
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .count();
+            line.get(skip) != Some(&b'[') || line[skip..].starts_with(header)
+        })
+    });
+    homogeneous.then_some(key)
+}
+
+fn dynamic_rows(input: Input<'_>, parser: Parser, key: &str) -> Result<(Table, Stats), Error> {
+    // Dynamic values retain no spans, so don't rebase every key.
+    let (mut root, records, stats) =
+        decode_rows::<Table, Value>(input, parser, key, Path::BlockParser, |s, base, _| {
+            one_key(s, key, 0).ok_or_else(|| spanned(base, "invalid table block"))
+        })?;
+    root.insert(key.to_owned(), Value::Array(records.into_vec()));
+    Ok((root, stats))
 }
 
 impl<'de> TomlDecode<'de> for Table {
-    fn accelerated(input: Input<'de>, parser: Parser) -> Option<(Self, Stats)> {
-        let bytes = input.bytes();
-        if bytes.len() / parser.block_bytes < 2 {
-            return None;
+    fn try_decode(input: Input<'de>, parser: Parser) -> Result<(Self, Stats), Error> {
+        match repeated_key(input, parser) {
+            Some(key) => dynamic_rows(input, parser, key),
+            None => grammar(input),
         }
-        if let Some(pos) = start(bytes, b"\n[[") {
-            let from = pos + 2;
-            if let Some(n) = memmem::find(&bytes[from..bytes.len().min(from + 256)], b"]]") {
-                let key = input.text(from..from + n)?;
-                if let Some((mut root, records, stats)) =
-                    decode_rows::<Table, Value, false>(input, parser, key, |_| None)
-                {
-                    root.insert(key.to_owned(), Value::Array(records.into_vec()));
-                    return Some((root, stats));
-                }
-            }
-        }
-        // All cuts must be headers. Never merge partial tables by overwriting.
-        let parts = split::lines(input, 0..bytes.len(), parser, b"\n[", |s, base| {
-            if base != 0 && !s.starts_with('[') {
-                return None;
-            }
-            toml::from_str::<Table>(s).ok()
-        })?;
-        let stats = Stats {
-            path: Path::Tables,
-            blocks: parts.len(),
-            general_blocks: parts.len(),
-        };
-        let mut output = Table::new();
-        for part in parts {
-            for (k, v) in part {
-                if output.insert(k, v).is_some() {
-                    return None;
-                }
-            }
-        }
-        Some((output, stats))
     }
 }
 
 impl<'de> TomlDecode<'de> for Value {
-    fn accelerated(input: Input<'de>, parser: Parser) -> Option<(Self, Stats)> {
-        let (table, stats) = Table::accelerated(input, parser)?;
-        // The Value visitor has special treatment for private datetime keys.
-        if table.contains_key("$__toml_private_datetime") {
-            return None;
+    fn try_decode(input: Input<'de>, parser: Parser) -> Result<(Self, Stats), Error> {
+        // A metadata prefix can include the Value visitor's private datetime key.
+        match repeated_key(input, parser) {
+            Some(key) if input.bytes().starts_with(b"[[") => {
+                let (table, stats) = dynamic_rows(input, parser, key)?;
+                Ok((Value::Table(table), stats))
+            }
+            _ => grammar(input),
         }
-        Some((Value::Table(table), stats))
     }
 }
