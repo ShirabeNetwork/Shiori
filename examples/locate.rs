@@ -2,11 +2,13 @@
 //! File-backed implementations share Editor's reader, planner and saver.
 //! The block adapters below deliberately assume the generated fixture layout.
 #![forbid(unsafe_code)]
+#[path = "support/peak.rs"]
+mod peak;
 mod support;
 use cpu_time::ProcessTime;
 use memchr::memmem;
 use rayon::prelude::*;
-use shiori_edit::{Editor, Plan, ReadAt, SaveOptions, Segment, quote};
+use shiori_edit::{Editor, FULL, Plan, ReadAt, STREAM, SaveOptions, Segment, quote};
 use std::borrow::Cow;
 use std::fs;
 use std::io::Write;
@@ -159,21 +161,27 @@ fn stage(ed: &mut Editor<impl ReadAt>, requests: &[Request], mode: &str) {
     }
 }
 
-fn run(input: &Path, requests: &[Request], mode: &str, dest: Option<&Path>) -> Vec<Range<u64>> {
-    let mut ed = Editor::open(input).unwrap();
-    stage(&mut ed, requests, mode);
+fn run(
+    ed: &mut Editor,
+    requests: &[Request],
+    mode: &str,
+    dest: Option<&Path>,
+) -> (Vec<Range<u64>>, u64, bool) {
+    stage(ed, requests, mode);
     let plan = ed.plan().unwrap();
     assert_eq!(plan.len(), ed.source_len());
     let spans = positions(&plan, requests);
     if let Some(dest) = dest {
         let stats = plan.save(dest, SaveOptions::default()).unwrap();
-        assert!(stats.cloned, "matched save requires file cloning");
-        assert_eq!(
-            stats.written_bytes,
+        let expected = if stats.cloned {
             spans.iter().map(|r| r.end - r.start).sum::<u64>()
-        );
+        } else {
+            plan.len()
+        };
+        assert_eq!(stats.written_bytes, expected);
+        return (spans, stats.written_bytes, stats.cloned);
     }
-    spans
+    (spans, 0, false)
 }
 
 fn main() {
@@ -181,7 +189,7 @@ fn main() {
     assert_eq!(
         args.len(),
         7,
-        "FILE METHOD THREADS ROUNDS memory|plan|save REQUESTS DEST"
+        "FILE METHOD THREADS ROUNDS memory|plan|full|reuse|save|full-save REQUESTS DEST"
     );
     let input = Path::new(&args[0]);
     let mode = &args[1];
@@ -201,38 +209,64 @@ fn main() {
         .collect();
     assert!(!requests.is_empty() && requests.windows(2).all(|p| p[0].row < p[1].row));
     let dest = Path::new(&args[6]);
-    assert!(threads > 0 && rounds % 2 == 1 && matches!(phase.as_str(), "memory" | "plan" | "save"));
+    assert!(
+        threads > 0
+            && rounds % 2 == 1
+            && matches!(
+                phase.as_str(),
+                "memory" | "plan" | "full" | "reuse" | "save" | "full-save"
+            )
+    );
     let resident = (phase == "memory").then(|| {
-        let bytes = fs::read(input).unwrap();
-        support::lock_buffers(bytes.len());
-        bytes
+        let ed = Editor::open_with_mode(input, FULL).unwrap();
+        support::lock_buffers(ed.as_bytes().unwrap().len());
+        ed
     });
+    let mut session = (phase == "reuse").then(|| {
+        assert_eq!(mode, "batch");
+        Editor::open_with_mode(input, STREAM).unwrap()
+    });
+    let loading = if matches!(phase.as_str(), "full" | "full-save") {
+        FULL
+    } else {
+        STREAM
+    };
+    let saving = phase.ends_with("save");
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()
         .unwrap();
-    let task = || {
-        pool.install(|| match resident.as_deref() {
-            Some(bytes) => {
-                let mut ed = Editor::from_source(bytes);
+    let mut task = || {
+        pool.install(|| match resident.as_ref() {
+            Some(source) => {
+                let mut ed = Editor::from_source(source.as_bytes().unwrap());
                 stage(&mut ed, &requests, mode);
                 let plan = ed.plan().unwrap();
                 assert_eq!(plan.len(), ed.source_len());
-                positions(&plan, &requests)
+                (positions(&plan, &requests), 0, false)
             }
-            None => run(input, &requests, mode, (phase == "save").then_some(dest)),
+            None => {
+                if let Some(ed) = session.as_mut() {
+                    ed.clear();
+                    run(ed, &requests, mode, None)
+                } else {
+                    let mut ed = Editor::open_with_mode(input, loading).unwrap();
+                    run(&mut ed, &requests, mode, saving.then_some(dest))
+                }
+            }
         })
     };
-    let spans = task();
+    let first = task();
     let mut samples = Vec::new();
     for _ in 0..rounds {
         let cpu = ProcessTime::now();
         let start = Instant::now();
         let current = task();
         samples.push((start.elapsed(), cpu.elapsed()));
-        assert_eq!(current, spans);
+        assert_eq!(current, first);
     }
-    if phase != "save" {
+    let (spans, written, cloned) = first;
+    if !saving {
         let mut output = fs::File::create(dest).unwrap();
         for (q, span) in requests.iter().zip(&spans) {
             writeln!(output, "{} {} {}", q.row, span.start, span.end).unwrap();
@@ -241,11 +275,7 @@ fn main() {
     samples.sort();
     let (elapsed, cpu) = samples[rounds / 2];
     let sec = elapsed.as_secs_f64();
-    let written = if phase == "save" {
-        spans.iter().map(|s| s.end - s.start).sum()
-    } else {
-        0
-    };
+    peak::report_peak();
     println!(
         "{mode}-{phase} t={threads} n={} bytes={} rounds={rounds} median={:.3}ms min={:.3}ms max={:.3}ms cpu/wall={:.2} written={written} cloned={}",
         requests.len(),
@@ -254,6 +284,6 @@ fn main() {
         samples[0].0.as_secs_f64() * 1e3,
         samples[rounds - 1].0.as_secs_f64() * 1e3,
         cpu.as_secs_f64() / sec,
-        phase == "save"
+        cloned
     );
 }

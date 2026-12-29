@@ -3,17 +3,18 @@
 //! constructs. A cut in a multiline value leaves an unfinished left shard.
 //! Never apply speculative locations to the plan before all shards succeed.
 use crate::{
-    Editor, ReadAt,
-    scan::{Event, MAX_NAME, WINDOW},
+    Editor, Plan, ReadAt, Segment,
+    scan::{Event, MAX_NAME},
 };
-use memchr::{memmem::Finder, memrchr};
+use memchr::memmem::Finder;
 use rayon::prelude::*;
 use std::io;
 use std::ops::{ControlFlow, Range};
 
 const BLOCK: u64 = 512 * 1024;
 const PROBE: usize = 8192;
-const STRIDE: usize = 64;
+const STRIDE: usize = 16;
+const MAX_MARKS: usize = 65_536;
 const WAVE: u64 = 256;
 
 pub(super) struct Window {
@@ -24,7 +25,6 @@ pub(super) struct Window {
 struct Shard {
     count: usize,
     marks: Vec<u64>,
-    end: u64,
 }
 
 impl Shard {
@@ -106,57 +106,35 @@ fn assignment(bytes: &[u8]) -> Option<&[u8]> {
     }
 }
 
-// Discard simple unselected assignments without creating per-field events.
-// A partial construct anywhere retries the shard with the lexical scanner.
-fn simple_shard(editor: &Editor<impl ReadAt>, range: Range<u64>, header: &[u8]) -> Option<Shard> {
+// A block contains whole lines. A complex or incomplete line retries
+// with the lexical scanner. A false cut then forces an ordered rescan.
+fn simple_shard(bytes: &[u8], start: u64, header: &[u8]) -> Option<Shard> {
     let mut shard = Shard {
         count: 0,
-        marks: Vec::new(),
-        end: range.end,
+        marks: Vec::with_capacity(bytes.len() / (128 * STRIDE) + 1),
     };
-    let resident = editor.input.as_bytes();
-    let mut scratch = Vec::new();
-    let mut pos = range.start;
-    while pos < range.end {
-        let n = (range.end - pos).min(WINDOW as u64) as usize;
-        let buf = if let Some(bytes) = resident {
-            bytes.get(usize::try_from(pos).ok()?..)?.get(..n)?
-        } else {
-            scratch.resize(n, 0);
-            editor.read_at(pos, &mut scratch).ok()?;
-            &scratch
+    let mut tail = bytes;
+    while let Some(&b) = tail.first() {
+        tail = match b {
+            b'[' => {
+                shard.record(start + (bytes.len() - tail.len()) as u64);
+                tail.strip_prefix(header)?
+            }
+            b'\n' | b'\r' => tail,
+            _ => assignment(tail)?,
         };
-        // Reread the incomplete line in the next window. A missing final
-        // newline or a line larger than the window falls back.
-        let end = memrchr(b'\n', buf)? + 1;
-        let mut tail = &buf[..end];
-        while let Some(&b) = tail.first() {
-            tail = match b {
-                b'[' => {
-                    shard.record(pos + (end - tail.len()) as u64);
-                    tail.strip_prefix(header)?
-                }
-                b'\n' | b'\r' => tail,
-                _ => assignment(tail)?,
-            };
-            tail = tail
-                .strip_prefix(b"\r")
-                .unwrap_or(tail)
-                .strip_prefix(b"\n")?;
-        }
-        pos += end as u64;
+        tail = tail
+            .strip_prefix(b"\r")
+            .unwrap_or(tail)
+            .strip_prefix(b"\n")?;
     }
     (shard.count != 0).then_some(shard)
 }
 
-fn summarize(editor: &Editor<impl ReadAt>, range: Range<u64>, header: &str) -> Option<Shard> {
-    if let Some(shard) = simple_shard(editor, range.clone(), header.as_bytes()) {
-        return Some(shard);
-    }
+fn lexical_shard(editor: &Editor<impl ReadAt>, range: Range<u64>, header: &str) -> Option<Shard> {
     let mut shard = Shard {
         count: 0,
         marks: Vec::new(),
-        end: range.end,
     };
     let mut valid = true;
     let first = range.start == 0;
@@ -176,86 +154,224 @@ fn summarize(editor: &Editor<impl ReadAt>, range: Range<u64>, header: &str) -> O
     (valid && shard.count != 0).then_some(shard)
 }
 
-/// Return None for layouts that need the general, ordered resolver.
-/// Revisit at most one short run per selected row, even across many blocks.
-pub(super) fn windows(
-    editor: &Editor<impl ReadAt>,
-    name: &str,
-    mut selected: Vec<usize>,
-) -> io::Result<Option<Vec<Window>>> {
+/// Retain sparse header positions for a single verified array of tables.
+/// Thin the index geometrically to bound memory even for very large files.
+pub(crate) struct RowIndex {
+    name: String,
+    marks: Vec<(usize, u64)>,
+    rows: usize,
+    end: u64,
+    gap: usize,
+}
+
+impl RowIndex {
+    fn append(&mut self, shard: Shard) -> io::Result<()> {
+        let next = self
+            .rows
+            .checked_add(shard.count)
+            .ok_or_else(|| io::Error::other("too many rows"))?;
+        for (i, offset) in shard.marks.into_iter().enumerate() {
+            let row = self.rows + i * STRIDE;
+            if self.marks.len() == MAX_MARKS {
+                for j in 1..MAX_MARKS / 2 {
+                    self.marks[j] = self.marks[j * 2];
+                }
+                self.marks.truncate(MAX_MARKS / 2);
+                self.gap = self.gap.saturating_mul(2);
+            }
+            if self
+                .marks
+                .last()
+                .is_none_or(|(last, _)| row - last >= self.gap)
+            {
+                self.marks.push((row, offset));
+            }
+        }
+        self.rows = next;
+        Ok(())
+    }
+
+    fn select(&self, mut selected: Vec<usize>) -> Vec<Window> {
+        selected.sort_unstable();
+        let mut windows = Vec::with_capacity(selected.len());
+        let mut until = 0;
+        for row in selected {
+            if row >= self.rows {
+                break;
+            }
+            if row < until {
+                continue;
+            }
+            let slot = self.marks.partition_point(|&(n, _)| n <= row);
+            let (first, start) = self.marks[slot - 1];
+            let (stop, end) = self
+                .marks
+                .get(slot)
+                .copied()
+                .unwrap_or((self.rows, self.end));
+            windows.push(Window {
+                first,
+                range: start..end,
+            });
+            until = stop;
+        }
+        windows
+    }
+
+    // Only Document's typed replacements can reuse an index across saves.
+    // Header bytes must survive in an ordered Copy segment. Insertions or
+    // raw edits can change scope, so their caller discards the whole index.
+    pub(super) fn rebase(&mut self, plan: &Plan<'_>) -> bool {
+        let mut marks = self.marks.iter_mut().peekable();
+        for (out, segment) in plan.segments() {
+            let Segment::Copy(src) = segment else {
+                continue;
+            };
+            while let Some((_, at)) = marks.next_if(|m| m.1 < src.end) {
+                if *at < src.start {
+                    return false;
+                }
+                *at = out.start + (*at - src.start);
+            }
+        }
+        self.end = plan.len();
+        marks.next().is_none()
+    }
+}
+
+// Read both cut probes and the interior together. Adjacent workers use
+// exactly the same probe bytes and accept exactly the same boundary.
+pub(super) fn build(editor: &Editor<impl ReadAt>, name: &str) -> io::Result<Option<RowIndex>> {
     let len = editor.source_len();
     let blocks = len / BLOCK;
     if blocks < 2 {
         return Ok(None);
     }
-    editor.unchanged()?;
     let marker = format!("\n[[{name}]]");
     let finder = Finder::new(marker.as_bytes());
-    // Neighbours compute the same cut. No boundary array or serial prepass.
-    let cut = |i: u64| -> Option<u64> {
-        if i == 0 {
-            return Some(0);
-        }
-        if i == blocks {
-            return Some(len);
-        }
-        let start = (len / blocks) * i + i.min(len % blocks) - 1;
-        let mut probe = [0; PROBE];
-        editor.read_at(start, &mut probe).ok()?;
-        finder.find(&probe).map(|pos| start + pos as u64 + 1)
+    let mut index = RowIndex {
+        name: name.to_owned(),
+        marks: Vec::new(),
+        rows: 0,
+        end: len,
+        gap: STRIDE,
+    };
+    let boundary = |i: u64| (len / blocks) * i + i.min(len % blocks);
+    let read = |scratch: &mut Vec<u8>, i: u64| -> io::Result<Option<Shard>> {
+        let start = boundary(i).saturating_sub(1);
+        let last = i + 1 == blocks;
+        let right = boundary(i + 1) - 1;
+        let end = if last { len } else { right + PROBE as u64 };
+        let n = (end - start) as usize;
+        let bytes = if let Some(resident) = editor.as_bytes() {
+            let from = usize::try_from(start).map_err(|_| io::ErrorKind::UnexpectedEof)?;
+            resident
+                .get(from..)
+                .and_then(|b| b.get(..n))
+                .ok_or(io::ErrorKind::UnexpectedEof)?
+        } else {
+            if scratch.is_empty() {
+                scratch.resize((len / blocks) as usize + PROBE + 1, 0);
+            }
+            editor.read_at(start, &mut scratch[..n])?;
+            &scratch[..n]
+        };
+        let cut = |from: usize| {
+            finder
+                .find(&bytes[from..from + PROBE])
+                .map(|pos| from + pos + 1)
+        };
+        let begin = if i == 0 {
+            0
+        } else if let Some(at) = cut(0) {
+            at
+        } else {
+            return Ok(None);
+        };
+        let finish = if last {
+            n
+        } else if let Some(at) = cut((right - start) as usize) {
+            at
+        } else {
+            return Ok(None);
+        };
+        let offset = start + begin as u64;
+        Ok(
+            simple_shard(&bytes[begin..finish], offset, &marker.as_bytes()[1..])
+                .or_else(|| lexical_shard(editor, offset..start + finish as u64, &marker[1..])),
+        )
     };
 
-    selected.sort_unstable();
-    let mut selected = selected.into_iter().peekable();
-    let mut base = 0usize;
-    let mut windows = Vec::new();
     let mut begin = 0;
     while begin < blocks {
-        // Cap live summaries for files of arbitrary size. Collect in source
-        // order. Only counts and one offset per 64 records cross the join.
         let n = (blocks - begin).min(WAVE) as usize;
         let shards: Vec<_> = (0..n)
             .into_par_iter()
-            .map(|j| {
-                let i = begin + j as u64;
-                summarize(editor, cut(i)?..cut(i + 1)?, &marker[1..])
-            })
+            .with_min_len((n / (rayon::current_num_threads() * 2)).clamp(1, 8))
+            .map_init(Vec::new, |scratch, j| read(scratch, begin + j as u64))
             .collect();
         for shard in shards {
-            let Some(shard) = shard else {
-                return Ok(None);
-            };
-            let end = base
-                .checked_add(shard.count)
-                .ok_or_else(|| io::Error::other("too many rows"))?;
-            while let Some(&row) = selected.peek().filter(|&&row| row < end) {
-                let slot = (row - base) / STRIDE;
-                let first = base + slot * STRIDE;
-                let stop = first.saturating_add(STRIDE).min(end);
-                let next = shard.marks.get(slot + 1).copied().unwrap_or(shard.end);
-                windows.push(Window {
-                    first,
-                    range: shard.marks[slot]..next,
-                });
-                while selected.next_if(|&i| i < stop).is_some() {}
-            }
-            base = end;
+            let Some(shard) = shard? else { return Ok(None) };
+            index.append(shard)?;
         }
         begin += n as u64;
     }
+    Ok(Some(index))
+}
+
+pub(super) fn windows(
+    editor: &Editor<impl ReadAt>,
+    name: &str,
+    selected: Vec<usize>,
+    cache: &mut Option<RowIndex>,
+) -> io::Result<Option<Vec<Window>>> {
     editor.unchanged()?;
-    Ok(Some(windows))
+    if cache.as_ref().is_none_or(|index| index.name != name) {
+        *cache = build(editor, name)?;
+    }
+    editor.unchanged()?;
+    Ok(cache.as_ref().map(|index| index.select(selected)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use crate::scan::WINDOW;
 
     #[test]
-    fn simple_summaries_keep_exact_marks_across_read_windows() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("input");
+    fn thinning_retains_the_first_and_last_search_intervals() -> io::Result<()> {
+        let n = 3 * MAX_MARKS * STRIDE + 5;
+        let mut index = RowIndex {
+            name: "r".to_owned(),
+            rows: 0,
+            end: n as u64 * 10,
+            marks: Vec::new(),
+            gap: STRIDE,
+        };
+        for start in (0..n).step_by(3001) {
+            let count = (n - start).min(3001);
+            index.append(Shard {
+                count,
+                marks: (start..start + count)
+                    .step_by(STRIDE)
+                    .map(|row| row as u64 * 10)
+                    .collect(),
+            })?;
+        }
+        assert!(index.marks.len() <= MAX_MARKS);
+        assert!(index.gap > STRIDE);
+        let selected = vec![n - 1, n / 2, 0, n, usize::MAX];
+        let windows = index.select(selected);
+        assert_eq!(windows.len(), 3);
+        for (window, row) in windows.iter().zip([0, n / 2, n - 1]) {
+            assert_eq!(window.first as u64 * 10, window.range.start);
+            assert!(window.range.contains(&(row as u64 * 10)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn simple_summaries_keep_exact_marks_in_long_blocks() -> io::Result<()> {
         for eol in ["\n", "\r\n"] {
             let row = [
                 "[[a]]",
@@ -270,9 +386,8 @@ mod tests {
             .join(eol);
             let count = WINDOW * 3 / row.len() + 1;
             let prefix = "# metadata\n";
-            fs::write(&path, format!("{prefix}{}", row.repeat(count)))?;
-            let ed = Editor::open(&path)?;
-            let shard = simple_shard(&ed, prefix.len() as u64..ed.source_len(), b"[[a]]").unwrap();
+            let text = row.repeat(count);
+            let shard = simple_shard(text.as_bytes(), prefix.len() as u64, b"[[a]]").unwrap();
             assert_eq!(shard.count, count);
             let marks = (0..count)
                 .step_by(STRIDE)
@@ -284,8 +399,6 @@ mod tests {
 
     #[test]
     fn ambiguous_and_incomplete_lines_require_lexical_scanning() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("input");
         for suffix in [
             "s = \"\"\"\n[[a]]\n\"\"\"\n",
             "s = '''\n[[a]]\n'''\n",
@@ -299,10 +412,9 @@ mod tests {
             "[[\"a\"]]\ns = 1\n",
             "[a.b]\ns = 1\n",
         ] {
-            fs::write(&path, format!("[[a]]\n{suffix}"))?;
-            let ed = Editor::open(&path)?;
+            let text = format!("[[a]]\n{suffix}");
             assert!(
-                simple_shard(&ed, 0..ed.source_len(), b"[[a]]").is_none(),
+                simple_shard(text.as_bytes(), 0, b"[[a]]").is_none(),
                 "{suffix:?}"
             );
         }

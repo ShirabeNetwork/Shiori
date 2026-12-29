@@ -1,0 +1,244 @@
+netcup, Debian 12, 4 vCPU, x86-64-v3, 100 MiB records fixture, ext4 with pinned source
+M4 full Serde reference
+627991 records match the full typed parse (chunks, vec, serde, FULL, STREAM, toml-spanner whole and split), Stats { path: Direct, blocks: 399, general_blocks: 0 }
+netcup windowed Serde reference and multiline probe
+locked_kib=106268 buffers_bytes=104857600
+627991 records match the windowed typed parse (chunks, vec, serde, FULL, STREAM, toml-spanner whole and split), Stats { path: Direct, blocks: 399, general_blocks: 0 }
+Multiline string with a header-shaped line, untimed position check
+batch matches both target records
+lex matches both target records
+memmem selects the preceding records (literal marker counted as a header)
+raw selects the preceding records (literal marker counted as a header)
+
+Typed file input, 3 processes per cell, 7 rounds each
+disk locked_file_bytes=104857600
+pass=1
+peak_kib=243468 full-vec t=1 block=256KiB n=627991 bytes=104857600 rounds=7 median=174.127ms 574.3MiB/s min=165.795ms max=223.315ms cpu/wall=1.00 None
+peak_kib=601304 full-spanner t=1 block=256KiB n=627991 bytes=104857600 rounds=7 median=602.552ms 166.0MiB/s min=575.235ms max=653.404ms cpu/wall=1.00 None
+peak_kib=22116 stream-vec t=1 block=256KiB n=627991 bytes=104857600 rounds=7 median=237.437ms 421.2MiB/s min=218.577ms max=254.048ms cpu/wall=1.00 None
+peak_kib=242988 full-vec t=4 block=256KiB n=627991 bytes=104857600 rounds=7 median=80.398ms 1243.8MiB/s min=75.905ms max=143.452ms cpu/wall=2.48 None
+peak_kib=582960 full-spanner t=4 block=256KiB n=627991 bytes=104857600 rounds=7 median=243.126ms 411.3MiB/s min=233.214ms max=344.727ms cpu/wall=3.15 None
+peak_kib=37888 stream-vec t=4 block=256KiB n=627991 bytes=104857600 rounds=7 median=82.009ms 1219.4MiB/s min=72.457ms max=96.865ms cpu/wall=2.77 None
+pass=2
+peak_kib=585220 full-spanner t=4 block=256KiB n=627991 bytes=104857600 rounds=7 median=239.581ms 417.4MiB/s min=213.328ms max=297.654ms cpu/wall=2.92 None
+peak_kib=23420 stream-vec t=4 block=256KiB n=627991 bytes=104857600 rounds=7 median=78.017ms 1281.8MiB/s min=71.005ms max=91.122ms cpu/wall=3.03 None
+peak_kib=242496 full-vec t=4 block=256KiB n=627991 bytes=104857600 rounds=7 median=82.286ms 1215.3MiB/s min=74.691ms max=101.366ms cpu/wall=2.34 None
+peak_kib=601480 full-spanner t=1 block=256KiB n=627991 bytes=104857600 rounds=7 median=592.541ms 168.8MiB/s min=581.395ms max=742.021ms cpu/wall=1.00 None
+peak_kib=22012 stream-vec t=1 block=256KiB n=627991 bytes=104857600 rounds=7 median=234.795ms 425.9MiB/s min=225.548ms max=241.651ms cpu/wall=0.99 None
+peak_kib=243416 full-vec t=1 block=256KiB n=627991 bytes=104857600 rounds=7 median=180.135ms 555.1MiB/s min=171.885ms max=220.052ms cpu/wall=0.97 None
+pass=3
+peak_kib=22004 stream-vec t=1 block=256KiB n=627991 bytes=104857600 rounds=7 median=251.543ms 397.5MiB/s min=243.875ms max=269.364ms cpu/wall=1.00 None
+peak_kib=243412 full-vec t=1 block=256KiB n=627991 bytes=104857600 rounds=7 median=177.197ms 564.3MiB/s min=168.238ms max=226.445ms cpu/wall=1.00 None
+peak_kib=601396 full-spanner t=1 block=256KiB n=627991 bytes=104857600 rounds=7 median=620.611ms 161.1MiB/s min=588.924ms max=758.515ms cpu/wall=1.00 None
+peak_kib=26212 stream-vec t=4 block=256KiB n=627991 bytes=104857600 rounds=7 median=100.508ms 994.9MiB/s min=78.098ms max=120.568ms cpu/wall=2.55 None
+peak_kib=242584 full-vec t=4 block=256KiB n=627991 bytes=104857600 rounds=7 median=85.756ms 1166.1MiB/s min=81.647ms max=93.602ms cpu/wall=2.46 None
+peak_kib=583520 full-spanner t=4 block=256KiB n=627991 bytes=104857600 rounds=7 median=220.714ms 453.1MiB/s min=209.895ms max=329.429ms cpu/wall=2.97 None
+completed
+
+Lookup series A, 3 processes per cell, C++ CPU via getrusage
+disk locked_file_bytes=104857600
+62 edits, 852 replacement bytes
+pass=1
+peak_kib=104796 batch-full t=1 n=62 bytes=104857600 rounds=9 median=104.995ms min=103.308ms max=118.579ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=106940 lex-full t=1 n=62 bytes=104857600 rounds=9 median=287.617ms min=266.315ms max=307.145ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=106840 memmem-full t=1 n=62 bytes=104857600 rounds=9 median=33.386ms min=30.936ms max=40.425ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=112704 raw-full t=1 n=62 bytes=104857600 rounds=9 median=34.156ms min=33.162ms max=35.736ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=2908 batch-plan t=1 n=62 bytes=104857600 rounds=9 median=99.010ms min=94.245ms max=111.201ms cpu/wall=0.98 written=0 cloned=false
+peak_kib=4956 lex-plan t=1 n=62 bytes=104857600 rounds=9 median=274.482ms min=251.467ms max=310.842ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=4836 memmem-plan t=1 n=62 bytes=104857600 rounds=9 median=23.089ms min=21.902ms max=25.620ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=112796 raw-plan t=1 n=62 bytes=104857600 rounds=9 median=22.229ms min=21.491ms max=23.042ms cpu/wall=0.98 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=107148 batch-memory t=1 n=62 bytes=104857600 rounds=9 median=89.886ms min=83.562ms max=106.445ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109164 lex-memory t=1 n=62 bytes=104857600 rounds=9 median=237.507ms min=229.721ms max=272.923ms cpu/wall=0.98 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109164 memmem-memory t=1 n=62 bytes=104857600 rounds=9 median=11.292ms min=9.417ms max=13.628ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=112912 raw-memory t=1 n=62 bytes=104857600 rounds=9 median=11.871ms min=10.737ms max=16.841ms cpu/wall=0.99 written=0 cloned=false
+previous-batch-plan t=1 n=62 bytes=104857600 rounds=9 median=110.382ms min=98.204ms max=121.728ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=2740 batch-reuse t=1 n=62 bytes=104857600 rounds=9 median=0.822ms min=0.764ms max=0.936ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=721164 spanner-full t=1 n=62 bytes=104857600 rounds=3 median=1207.766ms min=1200.560ms max=1400.336ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=723492 spanner-memory t=1 n=62 bytes=104857600 rounds=3 median=1376.721ms min=1195.537ms max=1678.237ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=106936 batch-full t=4 n=62 bytes=104857600 rounds=9 median=56.230ms min=47.890ms max=67.758ms cpu/wall=2.21 written=0 cloned=false
+peak_kib=106720 lex-full t=4 n=62 bytes=104857600 rounds=9 median=92.118ms min=86.499ms max=104.353ms cpu/wall=3.20 written=0 cloned=false
+peak_kib=106624 memmem-full t=4 n=62 bytes=104857600 rounds=9 median=27.883ms min=27.193ms max=29.247ms cpu/wall=1.27 written=0 cloned=false
+peak_kib=111600 raw-full t=4 n=62 bytes=104857600 rounds=9 median=30.849ms min=29.326ms max=35.356ms cpu/wall=2.26 written=0 cloned=false
+peak_kib=6868 batch-plan t=4 n=62 bytes=104857600 rounds=9 median=32.601ms min=29.121ms max=36.891ms cpu/wall=3.20 written=0 cloned=false
+peak_kib=9632 lex-plan t=4 n=62 bytes=104857600 rounds=9 median=75.120ms min=68.564ms max=87.909ms cpu/wall=3.91 written=0 cloned=false
+peak_kib=9428 memmem-plan t=4 n=62 bytes=104857600 rounds=9 median=7.886ms min=7.362ms max=9.739ms cpu/wall=3.54 written=0 cloned=false
+peak_kib=110352 raw-plan t=4 n=62 bytes=104857600 rounds=9 median=9.499ms min=9.410ms max=10.234ms cpu/wall=3.59 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=107384 batch-memory t=4 n=62 bytes=104857600 rounds=9 median=29.660ms min=27.853ms max=31.239ms cpu/wall=3.43 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109124 lex-memory t=4 n=62 bytes=104857600 rounds=9 median=77.954ms min=69.372ms max=89.212ms cpu/wall=3.92 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109260 memmem-memory t=4 n=62 bytes=104857600 rounds=9 median=4.107ms min=3.620ms max=4.365ms cpu/wall=3.69 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=111924 raw-memory t=4 n=62 bytes=104857600 rounds=9 median=4.785ms min=4.474ms max=5.055ms cpu/wall=3.63 written=0 cloned=false
+previous-batch-plan t=4 n=62 bytes=104857600 rounds=9 median=38.712ms min=32.528ms max=42.020ms cpu/wall=3.61 written=0 cloned=false
+peak_kib=6072 batch-reuse t=4 n=62 bytes=104857600 rounds=9 median=0.726ms min=0.702ms max=0.778ms cpu/wall=1.14 written=0 cloned=false
+pass=2
+peak_kib=9580 lex-plan t=4 n=62 bytes=104857600 rounds=9 median=75.023ms min=65.947ms max=83.123ms cpu/wall=3.85 written=0 cloned=false
+peak_kib=9716 memmem-plan t=4 n=62 bytes=104857600 rounds=9 median=7.319ms min=6.941ms max=7.748ms cpu/wall=3.64 written=0 cloned=false
+peak_kib=110356 raw-plan t=4 n=62 bytes=104857600 rounds=9 median=8.467ms min=8.269ms max=9.231ms cpu/wall=4.18 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=107376 batch-memory t=4 n=62 bytes=104857600 rounds=9 median=29.252ms min=24.475ms max=32.202ms cpu/wall=3.31 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109212 lex-memory t=4 n=62 bytes=104857600 rounds=9 median=73.207ms min=69.691ms max=81.854ms cpu/wall=3.71 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109392 memmem-memory t=4 n=62 bytes=104857600 rounds=9 median=3.614ms min=3.404ms max=4.530ms cpu/wall=3.70 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=111928 raw-memory t=4 n=62 bytes=104857600 rounds=9 median=4.459ms min=4.311ms max=4.806ms cpu/wall=4.16 written=0 cloned=false
+previous-batch-plan t=4 n=62 bytes=104857600 rounds=9 median=33.374ms min=31.885ms max=39.478ms cpu/wall=3.49 written=0 cloned=false
+peak_kib=6164 batch-reuse t=4 n=62 bytes=104857600 rounds=9 median=0.994ms min=0.903ms max=1.161ms cpu/wall=1.09 written=0 cloned=false
+peak_kib=105060 batch-full t=4 n=62 bytes=104857600 rounds=9 median=50.485ms min=48.232ms max=58.043ms cpu/wall=2.28 written=0 cloned=false
+peak_kib=108932 lex-full t=4 n=62 bytes=104857600 rounds=9 median=102.079ms min=93.026ms max=117.804ms cpu/wall=2.92 written=0 cloned=false
+peak_kib=108784 memmem-full t=4 n=62 bytes=104857600 rounds=9 median=27.504ms min=25.039ms max=30.755ms cpu/wall=1.34 written=0 cloned=false
+peak_kib=111608 raw-full t=4 n=62 bytes=104857600 rounds=9 median=31.166ms min=26.787ms max=35.250ms cpu/wall=1.91 written=0 cloned=false
+peak_kib=6476 batch-plan t=4 n=62 bytes=104857600 rounds=9 median=33.602ms min=26.773ms max=44.014ms cpu/wall=3.45 written=0 cloned=false
+peak_kib=5028 lex-plan t=1 n=62 bytes=104857600 rounds=9 median=263.772ms min=252.628ms max=290.867ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=4876 memmem-plan t=1 n=62 bytes=104857600 rounds=9 median=23.034ms min=20.423ms max=27.331ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=112816 raw-plan t=1 n=62 bytes=104857600 rounds=9 median=19.953ms min=19.577ms max=20.926ms cpu/wall=0.99 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=107148 batch-memory t=1 n=62 bytes=104857600 rounds=9 median=86.460ms min=83.728ms max=91.704ms cpu/wall=0.98 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109156 lex-memory t=1 n=62 bytes=104857600 rounds=9 median=256.613ms min=237.567ms max=285.152ms cpu/wall=0.99 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109156 memmem-memory t=1 n=62 bytes=104857600 rounds=9 median=10.607ms min=9.425ms max=13.115ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=112768 raw-memory t=1 n=62 bytes=104857600 rounds=9 median=10.629ms min=10.497ms max=14.295ms cpu/wall=0.98 written=0 cloned=false
+previous-batch-plan t=1 n=62 bytes=104857600 rounds=9 median=102.271ms min=96.045ms max=115.277ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=2724 batch-reuse t=1 n=62 bytes=104857600 rounds=9 median=0.906ms min=0.833ms max=4.166ms cpu/wall=0.93 written=0 cloned=false
+peak_kib=721208 spanner-full t=1 n=62 bytes=104857600 rounds=3 median=1299.788ms min=1153.085ms max=1538.751ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=723500 spanner-memory t=1 n=62 bytes=104857600 rounds=3 median=1453.923ms min=1191.115ms max=1530.394ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=104912 batch-full t=1 n=62 bytes=104857600 rounds=9 median=119.824ms min=106.923ms max=128.261ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=107016 lex-full t=1 n=62 bytes=104857600 rounds=9 median=275.120ms min=259.205ms max=327.894ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=106892 memmem-full t=1 n=62 bytes=104857600 rounds=9 median=32.133ms min=30.261ms max=39.663ms cpu/wall=0.98 written=0 cloned=false
+peak_kib=112704 raw-full t=1 n=62 bytes=104857600 rounds=9 median=35.929ms min=33.733ms max=40.884ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=2828 batch-plan t=1 n=62 bytes=104857600 rounds=9 median=95.741ms min=93.053ms max=115.899ms cpu/wall=1.00 written=0 cloned=false
+pass=3
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109152 memmem-memory t=1 n=62 bytes=104857600 rounds=9 median=9.108ms min=8.322ms max=10.824ms cpu/wall=0.97 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=112920 raw-memory t=1 n=62 bytes=104857600 rounds=9 median=9.761ms min=9.339ms max=13.277ms cpu/wall=0.99 written=0 cloned=false
+previous-batch-plan t=1 n=62 bytes=104857600 rounds=9 median=117.063ms min=102.849ms max=149.641ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=2760 batch-reuse t=1 n=62 bytes=104857600 rounds=9 median=0.967ms min=0.821ms max=1.050ms cpu/wall=1.01 written=0 cloned=false
+peak_kib=721220 spanner-full t=1 n=62 bytes=104857600 rounds=3 median=1372.026ms min=1152.630ms max=1425.410ms cpu/wall=0.98 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=723500 spanner-memory t=1 n=62 bytes=104857600 rounds=3 median=1483.040ms min=1299.609ms max=1511.872ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=104956 batch-full t=1 n=62 bytes=104857600 rounds=9 median=120.058ms min=113.338ms max=126.668ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=106892 lex-full t=1 n=62 bytes=104857600 rounds=9 median=281.218ms min=267.692ms max=289.851ms cpu/wall=0.98 written=0 cloned=false
+peak_kib=106996 memmem-full t=1 n=62 bytes=104857600 rounds=9 median=32.341ms min=30.935ms max=37.196ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=112684 raw-full t=1 n=62 bytes=104857600 rounds=9 median=34.617ms min=33.104ms max=35.637ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=2840 batch-plan t=1 n=62 bytes=104857600 rounds=9 median=96.021ms min=93.905ms max=114.155ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=4952 lex-plan t=1 n=62 bytes=104857600 rounds=9 median=266.495ms min=245.711ms max=295.069ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=4948 memmem-plan t=1 n=62 bytes=104857600 rounds=9 median=21.894ms min=20.970ms max=25.146ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=112640 raw-plan t=1 n=62 bytes=104857600 rounds=9 median=20.681ms min=20.003ms max=21.481ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=107148 batch-memory t=1 n=62 bytes=104857600 rounds=9 median=88.772ms min=81.771ms max=101.009ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109160 lex-memory t=1 n=62 bytes=104857600 rounds=9 median=229.110ms min=212.720ms max=244.969ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109340 memmem-memory t=4 n=62 bytes=104857600 rounds=9 median=3.288ms min=3.155ms max=4.157ms cpu/wall=3.64 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=111792 raw-memory t=4 n=62 bytes=104857600 rounds=9 median=4.547ms min=4.170ms max=5.411ms cpu/wall=3.60 written=0 cloned=false
+previous-batch-plan t=4 n=62 bytes=104857600 rounds=9 median=33.940ms min=30.958ms max=39.893ms cpu/wall=3.22 written=0 cloned=false
+peak_kib=4056 batch-reuse t=4 n=62 bytes=104857600 rounds=9 median=0.731ms min=0.710ms max=0.989ms cpu/wall=1.12 written=0 cloned=false
+peak_kib=104844 batch-full t=4 n=62 bytes=104857600 rounds=9 median=49.345ms min=46.604ms max=57.458ms cpu/wall=2.35 written=0 cloned=false
+peak_kib=108892 lex-full t=4 n=62 bytes=104857600 rounds=9 median=94.245ms min=92.353ms max=102.404ms cpu/wall=3.16 written=0 cloned=false
+peak_kib=109440 memmem-full t=4 n=62 bytes=104857600 rounds=9 median=29.381ms min=26.164ms max=31.265ms cpu/wall=1.33 written=0 cloned=false
+peak_kib=111612 raw-full t=4 n=62 bytes=104857600 rounds=9 median=29.173ms min=27.697ms max=31.467ms cpu/wall=2.24 written=0 cloned=false
+peak_kib=6496 batch-plan t=4 n=62 bytes=104857600 rounds=9 median=28.108ms min=25.858ms max=31.765ms cpu/wall=3.45 written=0 cloned=false
+peak_kib=9340 lex-plan t=4 n=62 bytes=104857600 rounds=9 median=76.629ms min=67.030ms max=83.013ms cpu/wall=3.89 written=0 cloned=false
+peak_kib=7852 memmem-plan t=4 n=62 bytes=104857600 rounds=9 median=8.453ms min=7.614ms max=12.974ms cpu/wall=3.52 written=0 cloned=false
+peak_kib=110392 raw-plan t=4 n=62 bytes=104857600 rounds=9 median=8.652ms min=7.682ms max=9.197ms cpu/wall=5.04 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=107368 batch-memory t=4 n=62 bytes=104857600 rounds=9 median=27.625ms min=22.947ms max=30.404ms cpu/wall=3.43 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109068 lex-memory t=4 n=62 bytes=104857600 rounds=9 median=63.062ms min=61.557ms max=74.749ms cpu/wall=3.93 written=0 cloned=false
+completed
+
+Lookup series B, 3 processes per cell, C++ CPU via process clock
+disk locked_file_bytes=104857600
+62 edits, 852 replacement bytes
+pass=1
+peak_kib=104792 batch-full t=1 n=62 bytes=104857600 rounds=9 median=116.409ms min=110.748ms max=122.664ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=106920 lex-full t=1 n=62 bytes=104857600 rounds=9 median=286.978ms min=264.154ms max=300.957ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=106924 memmem-full t=1 n=62 bytes=104857600 rounds=9 median=32.637ms min=31.313ms max=33.623ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=112704 raw-full t=1 n=62 bytes=104857600 rounds=9 median=35.526ms min=33.350ms max=40.429ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=2860 batch-plan t=1 n=62 bytes=104857600 rounds=9 median=102.918ms min=98.217ms max=111.940ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=5020 lex-plan t=1 n=62 bytes=104857600 rounds=9 median=267.392ms min=245.304ms max=317.747ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=4832 memmem-plan t=1 n=62 bytes=104857600 rounds=9 median=24.423ms min=23.001ms max=26.000ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=112660 raw-plan t=1 n=62 bytes=104857600 rounds=9 median=21.488ms min=19.972ms max=24.298ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=107152 batch-memory t=1 n=62 bytes=104857600 rounds=9 median=103.338ms min=88.475ms max=122.960ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109160 lex-memory t=1 n=62 bytes=104857600 rounds=9 median=246.560ms min=231.229ms max=267.025ms cpu/wall=0.99 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109168 memmem-memory t=1 n=62 bytes=104857600 rounds=9 median=10.263ms min=8.628ms max=11.157ms cpu/wall=0.89 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=112912 raw-memory t=1 n=62 bytes=104857600 rounds=9 median=10.483ms min=9.988ms max=15.051ms cpu/wall=0.97 written=0 cloned=false
+previous-batch-plan t=1 n=62 bytes=104857600 rounds=9 median=106.545ms min=101.143ms max=143.471ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=2684 batch-reuse t=1 n=62 bytes=104857600 rounds=9 median=0.750ms min=0.700ms max=0.804ms cpu/wall=0.96 written=0 cloned=false
+peak_kib=721140 spanner-full t=1 n=62 bytes=104857600 rounds=3 median=1353.466ms min=1205.147ms max=1368.363ms cpu/wall=0.99 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=723492 spanner-memory t=1 n=62 bytes=104857600 rounds=3 median=1345.306ms min=1160.596ms max=1435.138ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=106812 batch-full t=4 n=62 bytes=104857600 rounds=9 median=51.293ms min=49.615ms max=58.557ms cpu/wall=2.23 written=0 cloned=false
+peak_kib=106928 lex-full t=4 n=62 bytes=104857600 rounds=9 median=92.782ms min=85.059ms max=98.238ms cpu/wall=2.87 written=0 cloned=false
+peak_kib=106748 memmem-full t=4 n=62 bytes=104857600 rounds=9 median=27.067ms min=26.014ms max=29.143ms cpu/wall=1.33 written=0 cloned=false
+peak_kib=111728 raw-full t=4 n=62 bytes=104857600 rounds=9 median=30.023ms min=28.588ms max=39.053ms cpu/wall=2.00 written=0 cloned=false
+peak_kib=4728 batch-plan t=4 n=62 bytes=104857600 rounds=9 median=37.542ms min=27.796ms max=43.380ms cpu/wall=2.79 written=0 cloned=false
+peak_kib=7792 lex-plan t=4 n=62 bytes=104857600 rounds=9 median=63.007ms min=60.511ms max=67.096ms cpu/wall=3.78 written=0 cloned=false
+peak_kib=9824 memmem-plan t=4 n=62 bytes=104857600 rounds=9 median=7.398ms min=6.867ms max=8.295ms cpu/wall=3.60 written=0 cloned=false
+peak_kib=110344 raw-plan t=4 n=62 bytes=104857600 rounds=9 median=9.033ms min=8.712ms max=11.603ms cpu/wall=3.61 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=107272 batch-memory t=4 n=62 bytes=104857600 rounds=9 median=26.665ms min=23.603ms max=30.166ms cpu/wall=3.45 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109244 lex-memory t=4 n=62 bytes=104857600 rounds=9 median=63.841ms min=57.314ms max=87.657ms cpu/wall=3.93 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=111324 memmem-memory t=4 n=62 bytes=104857600 rounds=9 median=3.632ms min=3.368ms max=3.840ms cpu/wall=3.67 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=111800 raw-memory t=4 n=62 bytes=104857600 rounds=9 median=4.083ms min=3.857ms max=4.353ms cpu/wall=3.90 written=0 cloned=false
+previous-batch-plan t=4 n=62 bytes=104857600 rounds=9 median=37.398ms min=27.055ms max=42.275ms cpu/wall=3.32 written=0 cloned=false
+peak_kib=6016 batch-reuse t=4 n=62 bytes=104857600 rounds=9 median=0.717ms min=0.665ms max=0.846ms cpu/wall=1.11 written=0 cloned=false
+pass=2
+peak_kib=9768 lex-plan t=4 n=62 bytes=104857600 rounds=9 median=63.313ms min=62.113ms max=67.253ms cpu/wall=3.91 written=0 cloned=false
+peak_kib=9788 memmem-plan t=4 n=62 bytes=104857600 rounds=9 median=6.734ms min=6.578ms max=7.309ms cpu/wall=3.76 written=0 cloned=false
+peak_kib=110320 raw-plan t=4 n=62 bytes=104857600 rounds=9 median=7.740ms min=7.517ms max=8.014ms cpu/wall=4.84 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=107528 batch-memory t=4 n=62 bytes=104857600 rounds=9 median=23.409ms min=22.387ms max=27.728ms cpu/wall=3.49 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=111508 lex-memory t=4 n=62 bytes=104857600 rounds=9 median=69.448ms min=63.206ms max=74.929ms cpu/wall=3.89 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=108964 memmem-memory t=4 n=62 bytes=104857600 rounds=9 median=3.309ms min=3.044ms max=3.602ms cpu/wall=3.82 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=111780 raw-memory t=4 n=62 bytes=104857600 rounds=9 median=4.341ms min=4.157ms max=5.048ms cpu/wall=4.51 written=0 cloned=false
+previous-batch-plan t=4 n=62 bytes=104857600 rounds=9 median=29.111ms min=27.403ms max=33.438ms cpu/wall=3.50 written=0 cloned=false
+peak_kib=6096 batch-reuse t=4 n=62 bytes=104857600 rounds=9 median=0.924ms min=0.773ms max=1.219ms cpu/wall=1.10 written=0 cloned=false
+peak_kib=104684 batch-full t=4 n=62 bytes=104857600 rounds=9 median=53.896ms min=47.128ms max=60.654ms cpu/wall=2.16 written=0 cloned=false
+peak_kib=108968 lex-full t=4 n=62 bytes=104857600 rounds=9 median=100.772ms min=92.827ms max=110.937ms cpu/wall=3.05 written=0 cloned=false
+peak_kib=109180 memmem-full t=4 n=62 bytes=104857600 rounds=9 median=30.253ms min=26.535ms max=38.572ms cpu/wall=1.34 written=0 cloned=false
+peak_kib=111608 raw-full t=4 n=62 bytes=104857600 rounds=9 median=33.643ms min=32.382ms max=38.302ms cpu/wall=1.96 written=0 cloned=false
+peak_kib=4548 batch-plan t=4 n=62 bytes=104857600 rounds=9 median=34.823ms min=33.112ms max=39.937ms cpu/wall=3.34 written=0 cloned=false
+peak_kib=5072 lex-plan t=1 n=62 bytes=104857600 rounds=9 median=287.910ms min=276.344ms max=320.636ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=4872 memmem-plan t=1 n=62 bytes=104857600 rounds=9 median=24.382ms min=22.537ms max=28.744ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=112636 raw-plan t=1 n=62 bytes=104857600 rounds=9 median=20.532ms min=19.215ms max=21.834ms cpu/wall=0.99 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=107152 batch-memory t=1 n=62 bytes=104857600 rounds=9 median=87.756ms min=81.322ms max=102.551ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109160 lex-memory t=1 n=62 bytes=104857600 rounds=9 median=228.210ms min=223.992ms max=253.861ms cpu/wall=0.99 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109160 memmem-memory t=1 n=62 bytes=104857600 rounds=9 median=8.319ms min=8.107ms max=12.413ms cpu/wall=0.98 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=112792 raw-memory t=1 n=62 bytes=104857600 rounds=9 median=9.935ms min=9.315ms max=15.108ms cpu/wall=1.00 written=0 cloned=false
+previous-batch-plan t=1 n=62 bytes=104857600 rounds=9 median=115.048ms min=98.655ms max=139.120ms cpu/wall=0.97 written=0 cloned=false
+peak_kib=2788 batch-reuse t=1 n=62 bytes=104857600 rounds=9 median=0.861ms min=0.716ms max=1.519ms cpu/wall=1.01 written=0 cloned=false
+peak_kib=721208 spanner-full t=1 n=62 bytes=104857600 rounds=3 median=1350.762ms min=1098.174ms max=1476.824ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=723500 spanner-memory t=1 n=62 bytes=104857600 rounds=3 median=1258.569ms min=1138.494ms max=1412.240ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=104800 batch-full t=1 n=62 bytes=104857600 rounds=9 median=119.474ms min=108.770ms max=142.848ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=106932 lex-full t=1 n=62 bytes=104857600 rounds=9 median=248.886ms min=239.493ms max=280.562ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=106916 memmem-full t=1 n=62 bytes=104857600 rounds=9 median=32.941ms min=31.292ms max=41.465ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=112688 raw-full t=1 n=62 bytes=104857600 rounds=9 median=32.733ms min=31.953ms max=33.869ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=2944 batch-plan t=1 n=62 bytes=104857600 rounds=9 median=94.881ms min=92.465ms max=109.405ms cpu/wall=0.99 written=0 cloned=false
+pass=3
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109156 memmem-memory t=1 n=62 bytes=104857600 rounds=9 median=8.752ms min=8.218ms max=9.341ms cpu/wall=1.00 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=112784 raw-memory t=1 n=62 bytes=104857600 rounds=9 median=10.126ms min=9.674ms max=13.256ms cpu/wall=0.99 written=0 cloned=false
+previous-batch-plan t=1 n=62 bytes=104857600 rounds=9 median=101.625ms min=95.321ms max=115.002ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=2744 batch-reuse t=1 n=62 bytes=104857600 rounds=9 median=0.729ms min=0.712ms max=0.980ms cpu/wall=1.01 written=0 cloned=false
+peak_kib=721168 spanner-full t=1 n=62 bytes=104857600 rounds=3 median=1240.245ms min=1127.380ms max=1303.242ms cpu/wall=0.99 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=723500 spanner-memory t=1 n=62 bytes=104857600 rounds=3 median=1397.975ms min=1124.681ms max=1424.460ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=104804 batch-full t=1 n=62 bytes=104857600 rounds=9 median=104.618ms min=101.983ms max=116.658ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=106828 lex-full t=1 n=62 bytes=104857600 rounds=9 median=252.060ms min=245.166ms max=261.601ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=106940 memmem-full t=1 n=62 bytes=104857600 rounds=9 median=33.445ms min=31.318ms max=36.249ms cpu/wall=0.98 written=0 cloned=false
+peak_kib=112704 raw-full t=1 n=62 bytes=104857600 rounds=9 median=40.542ms min=33.445ms max=78.728ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=2916 batch-plan t=1 n=62 bytes=104857600 rounds=9 median=98.415ms min=94.911ms max=107.339ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=4940 lex-plan t=1 n=62 bytes=104857600 rounds=9 median=245.396ms min=232.969ms max=276.641ms cpu/wall=0.99 written=0 cloned=false
+peak_kib=4872 memmem-plan t=1 n=62 bytes=104857600 rounds=9 median=23.664ms min=22.676ms max=26.264ms cpu/wall=1.00 written=0 cloned=false
+peak_kib=112652 raw-plan t=1 n=62 bytes=104857600 rounds=9 median=20.646ms min=20.524ms max=22.139ms cpu/wall=0.99 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=107148 batch-memory t=1 n=62 bytes=104857600 rounds=9 median=85.797ms min=83.027ms max=99.898ms cpu/wall=0.99 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109156 lex-memory t=1 n=62 bytes=104857600 rounds=9 median=235.765ms min=219.576ms max=252.817ms cpu/wall=0.99 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=112152 memmem-memory t=4 n=62 bytes=104857600 rounds=9 median=3.621ms min=2.658ms max=4.730ms cpu/wall=2.63 written=0 cloned=false
+locked_kib=102400 buffers_bytes=104857600 peak_kib=111908 raw-memory t=4 n=62 bytes=104857600 rounds=9 median=4.237ms min=3.974ms max=4.472ms cpu/wall=3.46 written=0 cloned=false
+previous-batch-plan t=4 n=62 bytes=104857600 rounds=9 median=30.387ms min=27.755ms max=34.663ms cpu/wall=3.27 written=0 cloned=false
+peak_kib=6088 batch-reuse t=4 n=62 bytes=104857600 rounds=9 median=0.740ms min=0.682ms max=0.806ms cpu/wall=1.10 written=0 cloned=false
+peak_kib=105120 batch-full t=4 n=62 bytes=104857600 rounds=9 median=50.389ms min=45.610ms max=57.422ms cpu/wall=2.25 written=0 cloned=false
+peak_kib=106928 lex-full t=4 n=62 bytes=104857600 rounds=9 median=89.397ms min=83.206ms max=99.925ms cpu/wall=3.17 written=0 cloned=false
+peak_kib=108488 memmem-full t=4 n=62 bytes=104857600 rounds=9 median=26.628ms min=25.203ms max=67.976ms cpu/wall=1.30 written=0 cloned=false
+peak_kib=111628 raw-full t=4 n=62 bytes=104857600 rounds=9 median=29.189ms min=28.204ms max=30.176ms cpu/wall=2.12 written=0 cloned=false
+peak_kib=6676 batch-plan t=4 n=62 bytes=104857600 rounds=9 median=31.429ms min=26.570ms max=37.021ms cpu/wall=3.53 written=0 cloned=false
+peak_kib=9548 lex-plan t=4 n=62 bytes=104857600 rounds=9 median=65.510ms min=61.945ms max=80.220ms cpu/wall=3.92 written=0 cloned=false
+peak_kib=9728 memmem-plan t=4 n=62 bytes=104857600 rounds=9 median=8.118ms min=7.187ms max=8.982ms cpu/wall=3.72 written=0 cloned=false
+peak_kib=110324 raw-plan t=4 n=62 bytes=104857600 rounds=9 median=8.061ms min=7.902ms max=8.548ms cpu/wall=3.94 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109292 batch-memory t=4 n=62 bytes=104857600 rounds=9 median=24.092ms min=21.378ms max=29.916ms cpu/wall=3.55 written=0 cloned=false
+locked_kib=106072 buffers_bytes=104857600 peak_kib=109376 lex-memory t=4 n=62 bytes=104857600 rounds=9 median=63.642ms min=59.142ms max=81.789ms cpu/wall=3.89 written=0 cloned=false
+completed
+
+Lookup and save on ext4, one process, 5 rounds
+disk locked_file_bytes=104857600
+62 edits, 852 replacement bytes
+pass=1
+peak_kib=109600 batch-full-save t=4 n=62 bytes=104857600 rounds=5 median=188.433ms min=169.580ms max=216.610ms cpu/wall=1.66 written=104857600 cloned=false
+peak_kib=106748 lex-full-save t=4 n=62 bytes=104857600 rounds=5 median=239.200ms min=214.222ms max=283.145ms cpu/wall=1.97 written=104857600 cloned=false
+peak_kib=107176 memmem-full-save t=4 n=62 bytes=104857600 rounds=5 median=145.759ms min=132.642ms max=183.905ms cpu/wall=1.57 written=104857600 cloned=false
+peak_kib=6364 batch-save t=4 n=62 bytes=104857600 rounds=5 median=169.795ms min=153.286ms max=172.428ms cpu/wall=1.89 written=104857600 cloned=false
+peak_kib=7280 lex-save t=4 n=62 bytes=104857600 rounds=5 median=211.314ms min=172.295ms max=224.594ms cpu/wall=2.21 written=104857600 cloned=false
+peak_kib=7472 memmem-save t=4 n=62 bytes=104857600 rounds=5 median=124.377ms min=119.142ms max=155.771ms cpu/wall=1.89 written=104857600 cloned=false
+completed

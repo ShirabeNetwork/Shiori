@@ -6,9 +6,11 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <memory>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -56,10 +58,16 @@ static std::vector<Patch> patches(const char* manifest, size_t size) {
 }
 
 static double cpu() {
+#ifdef __linux__
+    timespec t{};
+    check(clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t) == 0, "clock_gettime");
+    return t.tv_sec + t.tv_nsec * 1e-9;
+#else
     rusage r{};
     check(getrusage(RUSAGE_SELF, &r) == 0, "getrusage");
     return r.ru_utime.tv_sec + r.ru_stime.tv_sec +
            (r.ru_utime.tv_usec + r.ru_stime.tv_usec) * 1e-6;
+#endif
 }
 
 static void write_all(int fd, std::vector<iovec>& slices) {
@@ -277,9 +285,10 @@ int main(int argc, char** argv) try {
     int rounds = std::stoi(argv[3]);
     const bool parse = mode == "toml++";
     const bool memory = mode == "raw-memory";
-    const bool resolve = memory || mode == "toml++-plan" || mode == "toml++-save" ||
+    const bool full = mode == "raw-full";
+    const bool resolve = full || memory || mode == "toml++-plan" || mode == "toml++-save" ||
                          mode == "raw-plan" || mode == "raw-save";
-    const bool plan = memory || mode.ends_with("-plan");
+    const bool plan = full || memory || mode.ends_with("-plan");
     const bool raw = mode.starts_with("raw-");
     if (rounds < 1 || (!parse && (argc != 6 || (!resolve && mode != "mmap" && mode != "clone" && mode != "clone-gcd"))))
         throw std::runtime_error("invalid mode or rounds");
@@ -314,6 +323,13 @@ int main(int argc, char** argv) try {
             count = rows->size();
             if (rows->back().as_table()->at("id").value_or<int64_t>(0) != static_cast<int64_t>(count))
                 throw std::runtime_error("unexpected record id");
+        } else if (full) {
+            // Include opening, reading and releasing a fresh contiguous buffer.
+            auto data = std::make_unique_for_overwrite<char[]>(size);
+            std::ifstream in(input, std::ios::binary);
+            if (!in.read(data.get(), size)) throw std::runtime_error("input read failed");
+            changes = locate_raw(std::string_view(data.get(), size), queries);
+            count = changes.size();
         } else if (resolve) {
             changes = memory ? locate_raw(bytes, queries) : locate(input, size, queries, raw);
             count = changes.size();
@@ -343,6 +359,18 @@ int main(int argc, char** argv) try {
     std::string threads = automatic ? "auto" : "1";
 #if defined(_OPENMP) && !defined(__APPLE__)
     if (raw) threads = std::to_string(omp_get_max_threads());
+#endif
+#ifdef __linux__
+    if (std::getenv("SHIORI_RSS")) {
+        std::ifstream status("/proc/self/status");
+        std::string line;
+        while (std::getline(status, line)) {
+            if (line.starts_with("VmHWM:")) {
+                std::cout << "peak_kib=" << std::stoull(line.substr(6)) << " ";
+                break;
+            }
+        }
+    }
 #endif
     std::cout << std::fixed << std::setprecision(3) << mode << " t=" << threads << " n=" << count
               << " bytes=" << size << " rounds=" << rounds << " median=" << sec * 1000

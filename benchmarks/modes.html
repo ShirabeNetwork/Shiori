@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shiori · 相同加载方式下的延迟与峰值内存</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,#202831);font:13px/1.5 var(--font-sans,system-ui);font-variant-numeric:tabular-nums}
+main{max-width:860px;margin:auto}
+header,.meta,.group{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+nav{display:flex;position:relative;isolation:isolate;border-radius:9px;padding:3px;background:var(--secondary,#edf1f4);--count:4}
+nav::before{content:"";position:absolute;inset:3px auto 3px 3px;width:calc((100% - 6px)/var(--count));background:var(--card,#fff);border-radius:7px;box-shadow:0 1px 3px #0001;transform:translateX(calc(var(--i,0)*100%));transition:transform 165ms ease-out;z-index:-1}
+button{color:inherit;cursor:pointer;background:none;border:0;border-radius:7px;width:88px;padding:6px 0;font:inherit;white-space:nowrap}
+button:focus-visible{outline:2px solid var(--ring,#3565a4)}
+button[aria-pressed=true],strong,.primary>span:first-child{font-weight:640}
+button:disabled{opacity:.42;cursor:default}
+#threads{--count:2}#threads button{width:63px}
+small,.axis,p,.meta{color:var(--muted-foreground,#606973);font-size:12px}
+.meta{margin:12px 0 5px}
+.row{display:grid;grid-template-columns:163px minmax(0,1fr) 68px 87px;gap:10px;align-items:center;min-height:33px;text-align:right}
+.row>:first-child{text-align:left}
+.axis{min-height:24px}
+.ticks{position:relative;height:18px}
+.ticks span{position:absolute;transform:translateX(-50%)}
+.ticks span:first-child{transform:none}
+.ticks span:last-child{transform:translateX(-100%)}
+.group{border-top:1px solid var(--border,#dee2e6);padding:9px 0 4px}
+section{padding-bottom:6px}
+#plots{border-bottom:1px solid var(--border,#dee2e6)}
+.track{align-self:stretch;display:flex;align-items:center;background:linear-gradient(to right,var(--border,#dee2e6) 1px,transparent 1px) left/25% 100%;box-shadow:1px 0 var(--border,#dee2e6)}
+.bar{height:12px;width:0;border-radius:0 3px 3px 0;background:var(--chart-1,#6787b2);transition:width 190ms ease-out}
+.primary .bar{background:var(--chart-2,#158476)}
+p{margin:9px 0 0}
+#finding{color:inherit;font-size:13px}
+[hidden]{display:none}
+@media(max-width:550px){
+body,#finding{font-size:12px}
+header{gap:6px}#tasks{width:100%}#tasks button{width:auto;flex:1}
+#threads button{width:55px;padding:4px 0}
+#context{order:-1}
+.meta{margin-top:8px;font-size:11px;gap:3px}
+.row{grid-template-columns:minmax(0,1fr) 56px 74px;gap:4px 7px;padding:5px 0}
+.axis{font-size:11px}
+.track,.ticks{grid-row:2;grid-column:1/-1}
+.track{height:10px}.bar{height:8px}
+.group{padding-top:7px}
+small,p{font-size:11.5px}
+}
+@media(prefers-reduced-motion:reduce){nav::before,.bar{transition:none}}
+</style>
+<main>
+<header>
+<nav id="tasks" aria-label="工作负载"><button>强类型解码</button><button>首次定位</button><button>锁页定位</button><button>定位并保存</button></nav>
+<nav id="threads" aria-label="线程数"><button>1 线程</button><button>4 线程</button></nav>
+</header>
+<div class="meta"><span id="context">netcup · 100 MiB</span><span>中位延迟 · 越短越快</span></div>
+<div class="row axis"><span>实现</span><div class="ticks" aria-hidden="true"></div><span>延迟 ms</span><span>峰值 MiB</span></div>
+<div id="plots"></div>
+<div aria-live="polite"><p id="finding"></p><p id="note"></p></div>
+</main>
+<script>
+// Independent medians of wall time (ms) and process VmHWM (MiB).
+const data={
+  "batch-full 1":[117.9415,102.3457],
+  "batch-full 4":[50.889,102.627],
+  "batch-memory 1":[88.264,104.6367],
+  "batch-memory 4":[27.145,104.8633],
+  "batch-plan 1":[97.218,2.8164],
+  "batch-plan 4":[33.1015,6.334],
+  "batch-reuse 1":[0.8415,2.6777],
+  "batch-reuse 4":[0.7355,5.9375],
+  "full-spanner 1":[602.552,587.3008],
+  "full-spanner 4":[239.581,569.8438],
+  "full-vec 1":[177.197,237.7109],
+  "full-vec 4":[82.286,236.8984],
+  "lex-full 1":[278.169,104.4199],
+  "lex-full 4":[93.5135,105.3809],
+  "lex-memory 1":[236.636,106.6016],
+  "lex-memory 4":[66.6445,106.668],
+  "lex-plan 1":[266.9435,4.8711],
+  "lex-plan 4":[70.2665,9.3398],
+  "memmem-full 1":[32.789,104.4141],
+  "memmem-full 4":[27.6935,106.0898],
+  "memmem-memory 1":[9.6855,106.5996],
+  "memmem-memory 4":[3.6175,106.8027],
+  "memmem-plan 1":[23.3765,4.7578],
+  "memmem-plan 4":[7.642,9.4941],
+  "previous-batch-plan 1":[108.4635,0],
+  "previous-batch-plan 4":[33.657,0],
+  "raw-full 1":[35.0715,110.0625],
+  "raw-full 4":[30.436,108.9941],
+  "raw-memory 1":[10.3045,110.207],
+  "raw-memory 4":[4.4,109.2324],
+  "raw-plan 1":[20.6635,110.0156],
+  "raw-plan 4":[8.5595,107.7617],
+  "spanner-full 1":[1325.275,704.2852],
+  "spanner-memory 1":[1387.348,706.543],
+  "stream-vec 1":[237.437,21.4961],
+  "stream-vec 4":[82.009,25.5977],
+  "batch-full-save 4":[188.433,107.0313],
+  "lex-full-save 4":[239.2,104.2461],
+  "memmem-full-save 4":[145.759,104.6641],
+  "batch-save 4":[169.795,6.2148],
+  "lex-save 4":[211.314,7.1094],
+  "memmem-save 4":[124.377,7.2969]
+};
+const shiori="Shiori",lex="toml_parser 词法",mem="Rust memmem *",cpp="C++ OpenMP *";
+const fixed="* 两种固定格式搜索在含伪表头的多行字符串测试中都选错了记录。";
+const pages=[
+  {max:[640,260],task:"627,991 条记录",groups:[
+    ["FULL · 完整 Vec","含整份读取、合并和释放",[[shiori,"full-vec"],["toml-spanner 分块","full-spanner"]]],
+    ["STREAM · 分批消费","8 MiB 输入窗口",[[shiori,"stream-vec"]]]
+  ],finding:t=>"相同的 FULL 输入和输出布局下，Shiori 的速度为分块 toml-spanner 的 "+fmt.format(ms("full-spanner",t)/ms("full-vec",t))+" 倍。",
+  note:"STREAM 逐批消费并释放借用的行，不保留全部结果。每项 3 个独立进程，各测 7 轮。"},
+  {max:[300,100],task:"按序号和键定位 62 处",groups:[
+    ["FULL · 整份读入","每轮重新分配和读取",[[shiori,"batch-full"],[lex,"lex-full"],[mem,"memmem-full"],[cpp,"raw-full"]]],
+    ["STREAM · 分块读取","每轮从空索引开始",[[shiori,"batch-plan"],[lex,"lex-plan"],[mem,"memmem-plan"]]]
+  ],finding:t=>"复用同一编辑器的稀疏索引后，Shiori 重复定位为 "+fmt.format(ms("batch-reuse",t))+" ms。C++ 单独用 mmap 映射输入时为 "+fmt.format(ms("raw-plan",t))+" ms。",
+  note:fixed+" 每项 6 个进程，文件源页已锁定。"},
+  {max:[260,72],task:"输入已锁入进程内存",groups:[
+    ["FULL · 输入已驻留","不计加载，每轮重新定位",[[shiori,"batch-memory"],[lex,"lex-memory"],[mem,"memmem-memory"],[cpp,"raw-memory"]]]
+  ],finding:t=>"去掉文件读取后，固定格式搜索仍然更快。Shiori 需要检查分块边界，遇到歧义时会回退。",
+  note:fixed+" 每项 6 个进程，各测 9 轮。"},
+  {max:[260,260],task:"ext4 · 62 处等长修改",groups:[
+    ["FULL · 整份读入","统一保存后端",[[shiori,"batch-full-save"],[lex,"lex-full-save"],[mem,"memmem-full-save"]]],
+    ["STREAM · 分块读取","统一保存后端",[[shiori,"batch-save"],[lex,"lex-save"],[mem,"memmem-save"]]]
+  ],finding:t=>"改动共 852 字节。ext4 未克隆文件，每轮都完整写出 100 MiB，包含暂存和重命名，无 fsync。",
+  note:"仅测 4 线程，每项 1 个进程、5 轮。"+fixed}
+];
+const fmt=new Intl.NumberFormat("en-US",{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
+const byId=id=>document.getElementById(id);
+const ms=(key,t)=>data[key+" "+t][0];
+const ticks=document.querySelector(".ticks");
+for(let i=0;i<5;i++){
+  const mark=document.createElement("span");
+  mark.style.left=i*25+"%";
+  ticks.append(mark);
+}
+for(let g=0;g<2;g++){
+  const section=document.createElement("section");
+  section.innerHTML='<div class="group"><strong></strong><small></small></div>';
+  for(let i=0;i<4;i++){
+    const row=document.createElement("div");
+    row.className="row";
+    row.innerHTML='<span></span><div class="track" aria-hidden="true"><div class="bar"></div></div><span></span><span></span>';
+    section.append(row);
+  }
+  byId("plots").append(section);
+}
+function choose(nav,i){
+  nav.style.setProperty("--i",i);
+  [...nav.children].forEach((el,k)=>el.setAttribute("aria-pressed",k===i));
+}
+let task=0,cores=4;
+function draw(){
+  const page=pages[task],threads=task===3?4:cores;
+  byId("threads").children[0].disabled=task===3;
+  choose(byId("threads"),threads===1?0:1);
+  choose(byId("tasks"),task);
+  const max=page.max[threads===1?0:1];
+  byId("context").textContent="netcup · 100 MiB · "+page.task;
+  [...ticks.children].forEach((el,k)=>el.textContent=max*k/4);
+  [...byId("plots").children].forEach((part,g)=>{
+    part.hidden=g>=page.groups.length;
+    if(part.hidden)return;
+    const [label,detail,rows]=page.groups[g];
+    part.querySelector("strong").textContent=label;
+    part.querySelector("small").textContent=detail;
+    part.querySelectorAll(".row").forEach((row,k)=>{
+      row.hidden=k>=rows.length;
+      if(row.hidden)return;
+      const [name,key]=rows[k], [delay,rss]=data[key+" "+threads];
+      row.classList.toggle("primary",name===shiori);
+      row.children[0].textContent=name;
+      row.querySelector(".bar").style.width=100*delay/max+"%";
+      row.children[2].textContent=fmt.format(delay);
+      row.children[3].textContent=fmt.format(rss);
+    });
+  });
+  byId("finding").textContent=page.finding(threads);
+  byId("note").textContent=page.note;
+}
+[...byId("tasks").children].forEach((button,i)=>button.onclick=()=>{task=i;draw()});
+[...byId("threads").children].forEach((button,i)=>button.onclick=()=>{cores=i===0?1:4;draw()});
+draw();
+</script>
+</html>

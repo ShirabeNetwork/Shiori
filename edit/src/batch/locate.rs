@@ -47,7 +47,7 @@ struct Selectors {
     targets: Vec<Target>,
 }
 
-fn bare(s: &str) -> bool {
+pub(super) fn bare(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
@@ -257,13 +257,17 @@ impl Selectors {
         })
     }
 
-    fn scan(&mut self, editor: &Editor<impl ReadAt>) -> io::Result<()> {
+    fn scan(
+        &mut self,
+        editor: &Editor<impl ReadAt>,
+        cache: &mut Option<super::RowIndex>,
+    ) -> io::Result<()> {
         if self.tables[ROOT].edges.len() == 1
             && let Some((name, Edge::Array { rows, .. })) = self.tables[ROOT].edges.iter().next()
             && bare(name)
             && editor.source_len() >= 1024 * 1024
             && let Some(windows) =
-                super::parallel::windows(editor, name, rows.keys().copied().collect())?
+                super::parallel::windows(editor, name, rows.keys().copied().collect(), cache)?
         {
             for window in windows {
                 let Some(Edge::Array { next, .. }) = self.tables[ROOT].edges.values_mut().next()
@@ -275,6 +279,7 @@ impl Selectors {
             }
             return editor.unchanged();
         }
+        *cache = None;
         self.scan_range(editor, 0..editor.source_len(), Some(ROOT))?;
         editor.unchanged()
     }
@@ -349,9 +354,10 @@ fn needs_newline(editor: &Editor<impl ReadAt>, at: u64) -> io::Result<bool> {
 pub(super) fn resolve(
     editor: &Editor<impl ReadAt>,
     requests: Vec<Request>,
+    cache: &mut Option<super::RowIndex>,
 ) -> io::Result<Vec<Change>> {
     let mut selectors = Selectors::compile(requests)?;
-    selectors.scan(editor)?;
+    selectors.scan(editor, cache)?;
     let Selectors { tables, targets } = selectors;
     let mut changes = Vec::with_capacity(targets.len());
     let mut insertions = BTreeMap::<u64, String>::new();

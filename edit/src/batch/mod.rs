@@ -1,9 +1,11 @@
 //! Type-directed edits, compiled into a single scan of the original file.
 mod locate;
 mod parallel;
+mod stream;
 mod value;
 
-use crate::{Editor, ReadAt, SaveOptions, SaveStats, invalid};
+use crate::{Editor, LoadMode, ReadAt, SaveOptions, SaveStats, invalid, source::same_snapshot};
+pub(crate) use parallel::RowIndex;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,6 +16,8 @@ pub use value::{BatchValue, Date, Datetime};
 pub struct Document {
     path: PathBuf,
     options: SaveOptions,
+    mode: LoadMode,
+    cache: Option<(std::fs::Metadata, RowIndex)>,
 }
 
 impl Document {
@@ -25,6 +29,8 @@ impl Document {
         Ok(Self {
             path,
             options: SaveOptions::default(),
+            mode: LoadMode::default(),
+            cache: None,
         })
     }
 
@@ -33,6 +39,13 @@ impl Document {
         let path = std::path::absolute(path)?;
         File::create_new(&path)?;
         Self::open(path)
+    }
+
+    /// Select bounded reads (STREAM, the default) or a complete buffer
+    /// loaded once per batch (FULL).
+    pub fn with_mode(mut self, mode: LoadMode) -> Self {
+        self.mode = mode;
+        self
     }
 
     pub fn with_options(mut self, options: SaveOptions) -> Self {
@@ -48,17 +61,36 @@ impl Document {
 
     /// Commit commands prepared separately, including merged worker batches.
     pub fn apply(&mut self, batch: Batch) -> io::Result<SaveStats> {
-        let mut editor = Editor::open(&self.path)?;
+        let mut editor = Editor::open_with_mode(&self.path, self.mode)?;
+        editor.index = self
+            .cache
+            .take()
+            .filter(|(before, _)| same_snapshot(before, &editor.input.before))
+            .map(|(_, index)| index);
         editor.stage(batch)?;
         if editor.changes.is_empty() {
+            let output_bytes = editor.source_len();
+            self.cache = editor.index.map(|index| (editor.input.before, index));
             return Ok(SaveStats {
-                output_bytes: editor.source_len(),
+                output_bytes,
                 written_bytes: 0,
                 cloned: false,
                 tasks: 0,
             });
         }
-        editor.plan()?.save(&self.path, self.options)
+        let index = editor.index.take();
+        let plan = editor.plan()?;
+        let stats = plan.save(&self.path, self.options)?;
+        // Cache updates are optional and cannot turn a successful rename
+        // into an error. Insertions may change the document structure.
+        if let Some(mut index) = index
+            && editor.changes.iter().all(|c| !c.original.is_empty())
+            && index.rebase(&plan)
+            && let Ok(after) = self.path.metadata()
+        {
+            self.cache = Some((after, index));
+        }
+        Ok(stats)
     }
 }
 
@@ -81,7 +113,9 @@ impl<S: ReadAt> Editor<S> {
         if count == 0 {
             return Ok(0);
         }
-        let changes = locate::resolve(self, batch.requests)?;
+        let mut index = self.index.take();
+        let changes = locate::resolve(self, batch.requests, &mut index)?;
+        self.index = index;
         let before = self.changes.len();
         if before != 0 && changes.iter().any(|change| change.original.is_empty()) {
             let existing: std::collections::BTreeSet<_> = self

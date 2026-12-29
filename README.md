@@ -12,6 +12,51 @@
 | 读取强类型数据 | `par-toml` 和 `par-toml-derive` | 从内存中的 `&[u8]` 或 `&str` 并行解码到 Rust 结构 |
 | 显式请求动态文档树 | `par_toml::Table` 或 `Value` | 构造完整的通用结果，需预留相应内存 |
 
+## 选择文件加载方式
+
+`shiori-edit` 提供文件适配器，`par-toml` 仍直接解码借用的字节。两种模式使用同一个编辑规划器，输出时都保留文件克隆、差分写入和原子重命名。
+
+- `STREAM` 是默认值。编辑按需分块读，适合文件远大于内存、稀疏修改或者多轮操作。强类型消费可按完整的表数组记录分批解码。
+- `FULL` 在打开时读完整份输入。可以用 `editor.as_bytes()` 借用整份数据，保留跨记录的引用或解析任意文档布局。已有字节切片时直接用 `Editor::from_source(bytes)` 或 `Parser::parse_slice`，无需再复制一次。
+
+```rust
+use par_toml::{Parser, TomlDecode, TomlRow};
+use serde::Deserialize;
+use shiori_edit::{Editor, STREAM, FULL};
+
+#[derive(Deserialize, TomlRow)]
+struct Item<'a> {
+    name: &'a str,
+}
+
+#[derive(Deserialize, TomlDecode)]
+struct Items<'a> {
+    #[serde(borrow)]
+    #[parallel(rows)]
+    item: Vec<Item<'a>>,
+}
+
+# let dir = tempfile::tempdir()?;
+# let path = dir.path().join("input.toml");
+# std::fs::write(&path, "[[item]]\nname = 'alpha'\n[[item]]\nname = 'beta'\n")?;
+let parser = Parser::default();
+let input = Editor::open_with_mode(&path, STREAM)?;
+input.for_each_row_batch("item", 8 * 1024 * 1024, |offset, bytes| {
+    let (items, _) = parser.parse_slice::<Items>(bytes).map_err(std::io::Error::other)?;
+    for item in items.item {
+        println!("{offset} {}", item.name);
+    }
+    Ok(())
+})?;
+
+let input = Editor::open_with_mode(&path, FULL)?;
+let (all, _) = parser.parse_slice::<Items>(input.as_bytes().unwrap())?;
+assert_eq!(all.item.len(), 2);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+每个批次内用 Rayon 解码，回调按原文顺序消费。借用的结果只能在回调内使用。文件开头的元数据仅出现在第一个批次，必要时根据 `offset == 0` 选择不同的结构体。输入能放入窗口时一次交给解码器。需要分批时，文件末尾应是同名顶层表数组，前缀加首条记录和每一条独立记录都要放得进上限。无法找到完整记录边界时返回错误，已经执行的回调不会回滚。详见[加载方式和公平对照](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.md)。
+
 ## 一批逻辑路径，一次提交
 
 ```rust
@@ -106,6 +151,12 @@ assert_eq!(stats.general_blocks, 0);
 - `Stats.path` 标记 `Direct`、`BlockParser`、`Tables` 或 `Reference`。`blocks` 和 `general_blocks` 表示最终采用的分块数与其中走通用语法的块数。整份回退保留原始错误位置。
 
 ## 实测摘要
+
+### 对齐文件加载方式
+
+同一台 netcup 虚拟机，100 MiB 输入，4 线程。整份读取并生成连续 Vec，Shiori FULL 为 82.29 ms，分块 toml-spanner 为 239.58 ms。STREAM 分批消费为 82.01 ms，进程峰值内存中位数 25.60 MiB，FULL 为 236.90 MiB。按路径首次定位 62 处时 STREAM 为 33.10 ms，同一编辑器复用索引时为 0.74 ms，不含保存。
+
+[计时边界与基线源码](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.md) · [延迟与峰值图](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.html)
 
 ### netcup · 4 vCPU · 锁页
 

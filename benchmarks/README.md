@@ -1,5 +1,11 @@
 # Shiori 基准
 
+## 对齐文件加载方式
+
+[STREAM、FULL 和预载锁页对照](modes.md) · [延迟与峰值内存](modes.html) · [逐进程结果](modes-netcup.txt) · [脚本](modes.py)
+
+同样从文件读到连续 Vec，4 线程 Shiori FULL 为 82.29 ms，分块 toml-spanner 为 239.58 ms。按序号定位 62 处，Shiori STREAM 首次为 33.10 ms，复用索引为 0.74 ms，FULL 包括整份加载为 50.89 ms。下面保留更早版本的独立测量。
+
 ## Linux 锁页与文件系统对照
 
 [netcup 结果与复现](linux.md) · [延迟图](linux.html) · [原始数据](netcup.txt) · [运行脚本](linux.py)

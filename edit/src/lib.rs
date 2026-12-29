@@ -6,11 +6,12 @@ mod output;
 mod scan;
 mod source;
 
+pub use LoadMode::{Full as FULL, Stream as STREAM};
 pub use batch::{Batch, BatchValue, Date, Datetime, Document, Key, Section};
 pub use index::{Location, ValueIndex};
 pub use output::{SaveOptions, SaveStats, WriteAt};
 pub use scan::{Assignment, quote};
-pub use source::{FileSource, ReadAt};
+pub use source::{FileSource, LoadMode, ReadAt};
 use std::io::{self, ErrorKind, Write};
 use std::ops::Range;
 
@@ -39,6 +40,7 @@ struct Change {
 pub struct Editor<S = FileSource> {
     input: S,
     changes: Vec<Change>,
+    index: Option<batch::RowIndex>,
 }
 
 impl<S: ReadAt> Editor<S> {
@@ -47,12 +49,19 @@ impl<S: ReadAt> Editor<S> {
         Self {
             input,
             changes: Vec::new(),
+            index: None,
         }
     }
 
     /// The original input, independent of staged edits.
     pub fn source(&self) -> &S {
         &self.input
+    }
+
+    /// Borrow the entire input in FULL mode or from an in-memory source.
+    /// STREAM never allocates a full buffer to satisfy this call.
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        self.input.as_bytes()
     }
 
     pub fn source_len(&self) -> u64 {

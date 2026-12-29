@@ -35,6 +35,8 @@
 
 ## 反复编辑与变长修改
 
+[后续实测](modes.md)已覆盖第一项的稀疏索引复用、标量替换后的坐标平移和外部修改失效。以下保留早期思路，原始补丁仍不跨文件版本复用索引。
+
 - **复用上次的定位结果。** 借鉴 [VS Code 的 piece tree](https://code.visualstudio.com/blogs/2018/03/23/text-buffer-reimplementation) 与 [Zed 的 SumTree](https://zed.dev/blog/zed-decoded-rope-sumtree)。保留原文件片段和新增文本引用，节点记录字节数、换行数和表数组元素数。受控的标量替换可以局部更新摘要，变长偏移用子树长度累加。原文件被其他程序替换时丢弃快照。遇到可能改变表作用域或多行状态的原始编辑，向后重新扫描至状态收敛，无法证明时整份回退。应随机执行多轮操作，逐轮对照从头解析的路径与输出。
 - **延迟完整文件输出。** 若允许显式编辑会话，可在会话内组合多次修改，到提交时才物化一次。需要恢复未提交操作时，可参考 [SQLite WAL 与检查点](https://www.sqlite.org/wal.html)。日志需要单独处理恢复与并发，普通 TOML 读者只能看到最近一次已发布的文件。要求每批立即可见时，继续使用现有原子发布。
 - **按移位区间选择复制方式。** 当前实现已经跳过克隆后位置相同的区间。头部插入一个字节时，后缀往往全部移位。在支持的 Linux 文件系统上可对满足块对齐要求的大段尝试 [FICLONERANGE](https://man7.org/linux/man-pages/man2/ioctl_ficlonerange.2.html)，其他区间比较 [copy_file_range](https://man7.org/linux/man-pages/man2/copy_file_range.2.html)、顺序向量写和分块复制，处理短复制和不支持的情况。不能靠添空格改变原文。上述 Linux 路径尚未测量。
