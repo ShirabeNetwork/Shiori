@@ -6,21 +6,24 @@ resolver = "3"
 name = "par-toml"
 version = "0.1.0"
 edition = "2024"
-publish = false
+readme = "CRATES.md"
 license-file = "LICENSE"
 repository = "https://github.com/ShirabeNetwork/Shiori"
-description = "Parallel typed decoding of large TOML documents"
+description = "Shiori's parallel TOML decoder for large arrays and tables, with typed rows and borrowed strings"
+keywords = ["toml", "serde", "parallel", "parser", "shiori"]
+categories = ["parser-implementations", "encoding", "concurrency"]
+include = ["/src/**", "/examples/**", "/tests/**", "/README.md", "/readme_zh.md", "/LICENSE", "/CRATES.md"]
 
 [dependencies]
 memchr = "2.8"
-par-toml-derive = { path = "derive" }
+par-toml-derive = { version = "=0.1.0", path = "derive" }
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 simdutf8 = "0.1.5"
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 
 [dev-dependencies]
-shiori-edit = { path = "edit" }
+shiori-edit = { version = "0.1.0", path = "edit" }
 tempfile = "3.27"
 cpu-time = "1"
 toml-spanner = { version = "1.0.3", features = ["derive"] }

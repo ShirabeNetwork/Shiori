@@ -1,0 +1,44 @@
+![Shiori — A CPU-parallel, streaming TOML parsing and editing library for Rust](../assets/shiori.png)
+
+[English](README.md) ｜ **中文**
+
+# par-toml-derive
+
+[Shiori 并行 TOML 解析器](https://crates.io/crates/par-toml)的派生宏。直接从 `par_toml` 导入两个宏即可，Cargo 会自动选择匹配版本。
+
+```sh
+cargo add par-toml
+cargo add serde --features derive
+```
+
+```rust
+use par_toml::{TomlDecode, TomlRow};
+use serde::Deserialize;
+
+#[derive(Deserialize, TomlRow)]
+struct Item {
+    id: u64,
+}
+
+#[derive(Deserialize, TomlDecode)]
+struct Catalog {
+    #[parallel(rows)]
+    item: Vec<Item>,
+}
+
+fn main() -> Result<(), par_toml::Error> {
+    let catalog: Catalog = par_toml::from_str("[[item]]\nid = 7\n")?;
+    assert_eq!(catalog.item[0].id, 7);
+    Ok(())
+}
+```
+
+- 在具名字段的根结构体上派生 `TomlDecode` 和 Serde 的 `Deserialize`。选择一个主要字段，标记为 `#[parallel(rows)]`、`#[parallel(serde_rows)]`、`#[parallel(array)]` 或 `#[parallel(tables)]`。
+- 使用 `rows` 时，在记录类型上派生 `TomlRow` 和 `Deserialize`。生成的解码器匹配裸键，把值直接写入字段。
+- 需要自定义 Serde 行为或嵌套表时，选择 `serde_rows`，在记录类型上只派生 `Deserialize`。解析器会逐块调用 Serde。
+
+借用、回退行为与更多示例见[解析指南](https://github.com/ShirabeNetwork/Shiori/blob/main/readme_zh.md)。
+
+## 许可
+
+Copyright (c) 2026 ShirabeNetwork。采用 [MIT + No Capture 1.1](https://github.com/ShirabeNetwork/Shiori/blob/main/LICENSE)，标识为 `LicenseRef-MITNC-1.1`。这是 [the-shop/mitnc](https://github.com/the-shop/mitnc/tree/v1.1) 发布的源码可用许可证，包含额外使用限制。

@@ -2,9 +2,13 @@
 name = "par-toml-derive"
 version = "0.1.0"
 edition = "2024"
-publish = false
+readme = "CRATES.md"
 license-file = "../LICENSE"
 repository = "https://github.com/ShirabeNetwork/Shiori"
+description = "TomlDecode and TomlRow derive macros for Shiori's par-toml decoder"
+keywords = ["toml", "serde", "derive", "parallel", "shiori"]
+categories = ["parser-implementations", "encoding"]
+include = ["/src/**", "/README.md", "/readme_zh.md", "/CRATES.md"]
 
 [lib]
 proc-macro = true

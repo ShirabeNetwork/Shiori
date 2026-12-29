@@ -2,10 +2,13 @@
 name = "shiori-edit"
 version = "0.1.0"
 edition = "2024"
-publish = false
+readme = "CRATES.md"
 license-file = "../LICENSE"
 repository = "https://github.com/ShirabeNetwork/Shiori"
-description = "Bounded-memory TOML slicing, patching and parallel file output"
+description = "Stream, slice and edit large TOML files with typed batch updates and parallel output"
+keywords = ["toml", "streaming", "editor", "parallel", "shiori"]
+categories = ["filesystem", "text-processing", "concurrency"]
+include = ["/src/**", "/tests/**", "/README.md", "/readme_zh.md", "/CRATES.md"]
 
 [dependencies]
 toml_parser = "1.1.7"

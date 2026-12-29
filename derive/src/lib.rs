@@ -1,4 +1,5 @@
-//! Generate the root split plan and the two row decoders.
+//! Derive macros for [`par-toml`](https://docs.rs/par-toml/).
+//! Use the re-exports from `par_toml` to keep the runtime and generated code in sync.
 #![forbid(unsafe_code)]
 
 use proc_macro::TokenStream;
@@ -9,6 +10,8 @@ use syn::{
     Result, Type, ext::IdentExt, parse_macro_input, parse_quote,
 };
 
+/// Select one large root field with `#[parallel(rows)]`,
+/// `#[parallel(serde_rows)]`, `#[parallel(array)]` or `#[parallel(tables)]`.
 #[proc_macro_derive(TomlDecode, attributes(parallel))]
 pub fn derive_decode(input: TokenStream) -> TokenStream {
     expand(parse_macro_input!(input as DeriveInput), false)
@@ -16,6 +19,7 @@ pub fn derive_decode(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Generate a direct decoder for a named-field row in a TOML array of tables.
 #[proc_macro_derive(TomlRow)]
 pub fn derive_row(input: TokenStream) -> TokenStream {
     expand(parse_macro_input!(input as DeriveInput), true)

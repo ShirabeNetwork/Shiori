@@ -1,4 +1,6 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../CRATES.md")]
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(doctest, doc = include_str!("../readme_zh.md"))]
 #![forbid(unsafe_code)]
 
 mod decode;

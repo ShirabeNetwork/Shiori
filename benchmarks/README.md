@@ -1,137 +1,139 @@
-# Shiori 基准
+**English** ｜ [中文](readme_zh.md)
 
-## 对齐文件加载方式
+# Shiori benchmarks
 
-[STREAM、FULL 和预载锁页对照](modes.md) · [延迟与峰值内存](modes.html) · [逐进程结果](modes-netcup.txt) · [脚本](modes.py)
+## Matched file loading
 
-同样从文件读到连续 Vec，4 线程 Shiori FULL 为 82.29 ms，分块 toml-spanner 为 239.58 ms。按序号定位 62 处，Shiori STREAM 首次为 33.10 ms，复用索引为 0.74 ms，FULL 包括整份加载为 50.89 ms。下面保留更早版本的独立测量。
+[STREAM, FULL and preloaded input](modes.md) · [Latency and peak memory](modes.html) · [Raw process results](modes-netcup.txt) · [Driver](modes.py)
 
-## Linux 锁页与文件系统对照
+Reading the same file and producing a contiguous Vec with four threads took 82.29 ms with Shiori FULL and 239.58 ms with a Rayon adapter for toml-spanner. Locating 62 values by ordinal took 33.10 ms on the first STREAM query, 0.74 ms with the same editor's index and 50.89 ms with FULL including loading. The sections below report earlier independent runs.
 
-[netcup 结果与复现](linux.md) · [延迟图](linux.html) · [原始数据](netcup.txt) · [运行脚本](linux.py)
+## Linux locked memory and filesystems
 
-在 4 vCPU 虚拟机上分别测量纯内存解码、稀疏定位、完整内存输出及锁住源文件缓存页的 ext4 和 tmpfs。4 线程输出连续 Vec 时，Shiori 为 66.97 ms，分块 toml-spanner 为 297.32 ms。已知位置时，从 1 到 4 线程，Shiori 完整内存输出加速 1.92 倍，ext4 整份保存的中位耗时基本不变。
+[netcup results and reproduction](linux.md) · [Latency](linux.html) · [Raw data](netcup.txt) · [Driver](linux.py)
+
+Separate experiments on a four-vCPU VM measured decoding, sparse lookup, output to memory and output to ext4 and tmpfs with locked source pages. With input already resident, a contiguous Vec took 66.97 ms with Shiori and 297.32 ms with chunked toml-spanner on four threads. For known offsets, going from one to four threads made complete output in memory 1.92× faster. Median time for a full ext4 save barely changed.
 
 ## Apple M4
 
-[新强基线原始输出](m4-strong.txt) · [首轮跨语言测试](m4-compare.txt) · [可切换工作负载的线程图](scaling.html) · [首轮块大小和数据布局实验](m4.txt)
+[Matched baselines](m4-strong.txt) · [First cross-language run](m4-compare.txt) · [Thread scaling by workload](scaling.html) · [Initial block sizes and layouts](m4.txt)
 
-测试机为 Apple M4，4 个性能核和 6 个能效核，16 GiB 内存，macOS 26.5.2，USB 接入的 APFS SSD。Rust 1.95.0 release，C++20 Apple Clang 21，使用 `-O3 -march=native -DNDEBUG`。系统默认调度，不绑核。各实现使用同一份 104,857,600 字节的文件。它有 627,991 条表数组记录，字段顺序稳定，字符串均为 ASCII，适合按已知模式解码。结果不能外推到任意 TOML 布局、硬件或存储设备。
+The Apple M4 has four performance and six efficiency cores. The machine had 16 GiB RAM, macOS 26.5.2 and an external APFS SSD on USB. We used Rust 1.95.0 release and Apple Clang 21 with C++20 and `-O3 -march=native -DNDEBUG`. The OS scheduled workers without affinity settings. All implementations read the same 104,857,600-byte fixture. It contains 627,991 table rows with consistent field order and ASCII strings, a favorable case for typed decoding. Other layouts, processors and storage can behave differently.
 
-单项计时均报告中位数。各配置使用独立进程，预热一轮。解析和文件保存均包含结果释放。平均核数为中位耗时对应那一轮的进程用户及系统 CPU 时间除以墙钟时间，包含调度和系统调用，小于 1 通常意味着存在等待。它没有区分性能核与能效核，也不能直接反映内存带宽。RSS 来自 macOS `/usr/bin/time -l`，包含输入、结果、线程和分配器开销。文件 I/O 未强制清除系统缓存。
+Each configuration used a separate process and one warm-up. Tables report median wall time including result destruction. Average cores are the process's user and system CPU time divided by wall time for the median run. This measure includes scheduling and system calls. A value below one often indicates waiting. It cannot distinguish core types or measure memory bandwidth. Peak RSS from macOS `/usr/bin/time -l` includes the input, output, workers and allocator. File tests kept the OS cache in its normal state.
 
-## 强基线对照
+## Matched baselines
 
-[原始测量与伪表头测试](m4-strong.txt) · [中位延迟图](strong.html) · [分段计时、文件 I/O 与优化方向](optimization.md) · [运行脚本](compare.sh)
+[Measurements and misleading header probe](m4-strong.txt) · [Median latency](strong.html) · [Where time goes](optimization.md) · [Driver](compare.sh)
 
-两份图表的柱长都从零开始，与该视图内的中位耗时成正比，越短越快。定位与保存默认放大按需处理的 4 项，切换到「全部 7 项」即可在统一的毫秒刻度上比较整份解析器。并发写入单独测量已知偏移时的保存延迟，右列为 P90。
+Bar lengths start at zero and show median latency. Shorter is faster. Switch from the four selective methods to all seven to include full parsers on the same scale. The separate write concurrency view uses known offsets and shows P90 on the right.
 
-执行 `./benchmarks/compare.sh strong`。本组单独测量连续强类型结果、从文件定位并生成计划、从文件定位并保存。各列只能在相同任务内比较。单个合成样本无法确定通用 TOML 性能排名。
+Run `./benchmarks/compare.sh strong`. Compare methods within the same task. The suite measures typed output, lookup with patch planning and lookup with saving separately. A single synthetic fixture cannot establish an overall TOML ranking.
 
-### 同线程数解码为连续 Vec
+### Contiguous typed output at equal thread counts
 
-[给 toml-spanner 1.0.3 写的 Rayon 适配器](../examples/spanner/mod.rs) 调用[原生派生解码](https://docs.rs/toml-spanner/1.0.3/toml_spanner/)。分块由基准程序实现，依赖本样本的标准表头和安全切点。每块独享一个 arena，保留至有序合并后的结果消费完毕。两边的目标块大小均为 256 KiB，都从内存字节开始，用 simdutf8 验证 UTF-8，包含结果合并和释放。计时前对照整份 Serde 的元数据和全部 627,991 条记录的每个字段。
+The [Rayon adapter](../examples/spanner/mod.rs) uses [toml-spanner 1.0.3's own derives](https://docs.rs/toml-spanner/1.0.3/toml_spanner/). The benchmark supplies the partitioning and assumes unambiguous headers in this fixture. Each worker's block owns an arena that lives until the combined result has been consumed. Both methods target 256 KiB blocks, start with resident bytes, validate UTF-8 with simdutf8 and include merging and dropping results. Before timing, we checked the metadata and every field of all 627,991 records against Serde.
 
-| 实现 | 线程 | 中位耗时 ms | 平均核数 | 峰值 RSS MiB |
+| Implementation | Threads | Median ms | Avg. cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: |
 | Shiori | 1 | 80.943 | 1.00 | 240.44 |
-| toml-spanner 分块 | 1 | 213.485 | 1.00 | 671.77 |
+| toml-spanner chunked | 1 | 213.485 | 1.00 | 671.77 |
 | Shiori | 4 | 24.001 | 3.71 | 254.86 |
-| toml-spanner 分块 | 4 | 70.019 | 3.50 | 714.42 |
+| toml-spanner chunked | 4 | 70.019 | 3.50 | 714.42 |
 | Shiori | 10 | 16.884 | 7.06 | 244.09 |
-| toml-spanner 分块 | 10 | 42.947 | 7.95 | 699.56 |
-| toml-spanner 整份 | 1 | 335.475 | 1.00 | 828.41 |
+| toml-spanner chunked | 10 | 42.947 | 7.95 | 699.56 |
+| toml-spanner whole | 1 | 335.475 | 1.00 | 828.41 |
 
-在同为 10 线程的比较中，Shiori 的速度为分块 toml-spanner 的 2.54 倍，吞吐 5.78 GiB/s。三次进程中位数的范围分别为 16.06–17.81 ms 和 42.05–50.68 ms。强类型解码直接构造记录，完整通用树是另一种输出。在下面的通用树测试中，单线程 toml-spanner 更快。
+On ten threads Shiori was 2.54× as fast as the partitioned adapter and processed 5.78 GiB/s. Three process medians ranged from 16.06 to 17.81 ms for Shiori and 42.05 to 50.68 ms for toml-spanner. Shiori constructs typed rows directly. The generic tree experiment below favors single-threaded toml-spanner.
 
-### 按记录序号和键定位、差分保存
+### Locate and patch by ordinal and key
 
-[独立脚本](workload.py) 生成两个文件。传给每个程序的查询文件只含零起始的记录序号和新字符串。参考文件保留 62 个原始字节范围，计时后用于核对定位结果。没有预建索引。所有实现都要从打开源文件开始，自行定位每个 `[[record]]` 的 `name`。定位列到生成补丁为止。保存列重新执行完整操作，包含克隆、并行写入 852 字节、关闭文件和原子重命名。保存后的替换内容和所有未改动区间均由脚本核对。
+An [independent script](workload.py) prepares a query file containing only zero-based row numbers and replacement strings. A separate reference holds 62 byte ranges for checking results after timing. Every program starts by opening the file without an index and must find the `name` in each requested `[[record]]`. Lookup ends at patch planning. The save column repeats the full task including cloning, parallel writes of 852 bytes, closing and atomic rename. The script checks all replacements and all unmodified spans.
 
-| 实现 | 定位 ms | 定位平均核数 | 定位 RSS MiB | 含保存 ms | 含保存 RSS MiB |
+| Implementation | Lookup ms | Lookup cores | Lookup RSS MiB | With save ms | With save RSS MiB |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Shiori 批量路径，10 线程 | 10.740 | 7.87 | 4.80 | 38.907 | 5.44 |
-| toml_parser 词法 + 命中行解析，10 线程 | 20.211 | 9.46 | 16.08 | 50.797 | 17.48 |
-| Rust memmem + 命中行解析，10 线程 | 3.489 | 8.02 | 17.95 | 32.703 | 19.38 |
-| C++ mmap + GCD 文本搜索 | 3.956 | 7.38 | 108.03 | 28.456 | 108.06 |
-| toml-spanner 整份 | 355.316 | 0.98 | 1029.56 | 337.597 | 828.66 |
-| C++ toml++ 整份 | 821.347 | 1.00 | 975.56 | 862.259 | 975.73 |
-| toml_edit 整份 | 2650.524 | 0.84 | 2960.31 | 3072.196 | 3305.91 |
+| Shiori paths, 10 threads | 10.740 | 7.87 | 4.80 | 38.907 | 5.44 |
+| toml_parser lexer + selected rows, 10 threads | 20.211 | 9.46 | 16.08 | 50.797 | 17.48 |
+| Rust memmem + selected rows, 10 threads | 3.489 | 8.02 | 17.95 | 32.703 | 19.38 |
+| C++ mmap + GCD literal search | 3.956 | 7.38 | 108.03 | 28.456 | 108.06 |
+| toml-spanner whole | 355.316 | 0.98 | 1029.56 | 337.597 | 828.66 |
+| C++ toml++ whole | 821.347 | 1.00 | 975.56 | 862.259 | 975.73 |
+| toml_edit whole | 2650.524 | 0.84 | 2960.31 | 3072.196 | 3305.91 |
 
-- [Rust 入口](../examples/locate.rs) 共用 `Editor` 的文件读取、计划和保存后端。Shiori 调用 `Editor::batch`，使用与 `Document::batch_write` 相同的命令和路径解析，结果另存以便每一轮都从同一个原件开始。按需定位假设输入合法，保留原文拼写，不做全文件语义校验。
-- 两个 Rust 按需对照分别用 [toml_parser 1.1.7 词法器](https://docs.rs/toml_parser/latest/toml_parser/) 和 `memchr::memmem` 在 512 KiB 分块中建立表头位置表，再由 toml-spanner 解析被选中的 62 条记录。两者都依赖固定的表头拼写、换行和候选切点，词法器能跳过块内的字符串。直接字节搜索还要求字符串中没有伪表头。
-- [C++ 基线](baseline.cpp) 的纯文本路径通过 `mmap` 和 GCD 并行搜索固定表头与单行名字。[toml++ 3.5.2](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.2) 路径查找语法节点，用一次前向扫描将行列号转换为本样本的 ASCII 字节位置。两者都用 `clonefile`、GCD 并行 `pwrite` 和重命名。
-- 整份解析器提供更全面的语法处理，Rust 侧使用 toml-spanner 和 [toml_edit 0.25.22](https://docs.rs/toml_edit/latest/toml_edit/) 的原文范围，不重新格式化。它们和 toml++ 的整份解析都是单线程。日志中的 Rust `t=10` 为可用线程池大小，C++ `t=auto` 为系统调度。三者保存时都允许并行写。
-- [额外的合法 TOML 测试](probe.py) 把一行 `[[record]]` 和一个同长度的假名字放进文件开头的多行字符串，再查询两条记录。memmem 和 C++ 纯文本搜索均错选了前一条，长度检查无法发现。Shiori、词法对照和三个整份解析器都返回正确范围。这个测试不计入耗时。
+- [Rust implementations](../examples/locate.rs) share the editor's loader, planner and save backend. Shiori uses `Editor::batch` with the same path resolution as `Document::batch_write`. Each round saves to another file to keep the input unchanged. The editor assumes valid TOML and preserves original spelling.
+- The selective Rust baselines index headers in 512 KiB blocks with the [toml_parser lexer](https://docs.rs/toml_parser/latest/toml_parser/) or `memchr::memmem`, then use toml-spanner on the 62 matching records. Both assume consistent headers, newlines and safe candidate cuts. The lexer can skip strings inside a block. Literal search also requires that strings contain no matching header.
+- The [C++ baseline](baseline.cpp) uses `mmap` and GCD to search for literal headers and single-line names. [toml++ 3.5.2](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.2) locates syntax nodes and makes one forward pass to turn line and column locations into ASCII byte offsets. Both save with `clonefile`, GCD, parallel `pwrite` and rename.
+- Full parsers check more syntax. Rust uses the source spans from toml-spanner and [toml_edit 0.25.22](https://docs.rs/toml_edit/latest/toml_edit/) to preserve formatting. Both and toml++ parse on one thread. In the logs `t=10` is Rust's available pool size and `t=auto` is system scheduling. All three can write concurrently.
+- An [untimed test](probe.py) embeds a `[[record]]` line and a fake name of the right length in a multiline string before two requested rows. Both literal searches select the preceding row. Checking replacement lengths alone misses the error. Shiori, the lexer and all three full parsers return the expected spans.
 
-**波动与统计口径**　每个进程预热一次。分块解码与四个并行定位方案各测 11 轮，整份 toml-spanner 和 toml++ 各 7 轮，toml_edit 5 轮。对 10 线程的分块解码、Shiori 批量路径、两个按需对照和 GCD 文本搜索，交替顺序各启动 3 个独立进程，取 3 个进程中位数的中位数，并列出对应进程的 CPU 和 RSS。其余配置各启动一个进程。含保存与只定位由不同进程独立测量。整份 toml-spanner 在含保存组的中位数略低，反映运行间的波动，两列相减无法估算写入耗时。USB SSD 上 Shiori 含保存的三次中位数为 34.83、43.22、38.91 ms，C++ 文本搜索为 27.22、28.46、38.39 ms。存储延迟波动明显，不能把单次保存差距外推到其他磁盘。文件克隆不等于持久化，这组没有调用 `fsync`。
+Each process warmed up once. Chunked decoding and the four selective methods ran 11 timed rounds, whole-file toml-spanner and toml++ ran seven, and toml_edit ran five. Ten-thread chunked decoders, Shiori paths, the two selective Rust baselines and GCD search ran in alternating order across three processes each. Tables show the median of process medians and the associated CPU and RSS. Other configurations used one process. Saves and lookups ran independently, so their difference cannot isolate write time. USB SSD save medians were 34.83, 43.22 and 38.91 ms for Shiori and 27.22, 28.46 and 38.39 ms for C++ literal search. These runs omitted `fsync`.
 
-[上一次同机测量](m4-strong-first.txt)中，Shiori 定位为 12.088 ms，含保存为 68.663 ms。复测前改进了 toml-spanner 解码对照的切点选择，使同一程序也能处理末尾大段注释的 814 条记录样本。两份样本均已逐字段对照 Serde。编辑代码在两次测量之间没有变化。
+In the [previous run](m4-strong-first.txt), Shiori took 12.088 ms for lookup and 68.663 ms including save. Between runs we adjusted the toml-spanner adapter to handle the padded fixture with 814 rows and a long trailing comment. Both fixtures matched Serde field by field. The editor stayed unchanged.
 
-## 首轮从内存解析
+## Initial in-memory parse
 
-预先把完整文件读进内存。计入 UTF-8 处理、解码、构造与释放结果，不含文件读取及线程池初始化。Shiori 目标块大小 256 KiB，密集样本共 399 块。生成代码测 11 轮，分块 Serde 和 Shiori 通用树各 7 轮，其他方式各 5 轮。
+We loaded the full input and initialized the pool before timing. Timings include UTF-8 handling, decoding, construction and destruction. Shiori targeted 256 KiB and produced 399 blocks on the dense fixture. Generated decoders ran 11 rounds, Shiori's chunked Serde and tree paths ran seven, and other methods ran five.
 
-| 强类型输出 | 线程 | 耗时 ms | 平均核数 | 峰值 RSS MiB |
+| Typed output | Threads | Latency ms | Avg. cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: |
-| Shiori 分块 | 1 | 76.895 | 1.00 | 172.77 |
-| Shiori 分块 | 2 | 39.573 | 1.99 | 172.78 |
-| Shiori 分块 | 4 | 20.298 | 3.95 | 173.95 |
-| Shiori 分块 | 6 | 16.042 | 5.94 | 175.98 |
-| Shiori 分块 | 8 | 13.589 | 7.86 | 176.08 |
-| Shiori 分块 | 10 | 11.954 | 9.42 | 176.23 |
-| Shiori 连续 Vec | 1 | 78.643 | 1.00 | 239.86 |
-| Shiori 连续 Vec | 10 | 13.925 | 8.30 | 246.23 |
-| Shiori 分块 Serde | 10 | 160.726 | 9.17 | 275.69 |
-| toml-spanner 1.0.3 原生派生 Vec | 1 | 314.954 | 1.00 | 828.44 |
-| toml 1.2.3 整份 Serde Vec | 1 | 1358.525 | 0.86 | 2557.88 |
+| Shiori chunked | 1 | 76.895 | 1.00 | 172.77 |
+| Shiori chunked | 2 | 39.573 | 1.99 | 172.78 |
+| Shiori chunked | 4 | 20.298 | 3.95 | 173.95 |
+| Shiori chunked | 6 | 16.042 | 5.94 | 175.98 |
+| Shiori chunked | 8 | 13.589 | 7.86 | 176.08 |
+| Shiori chunked | 10 | 11.954 | 9.42 | 176.23 |
+| Shiori contiguous Vec | 1 | 78.643 | 1.00 | 239.86 |
+| Shiori contiguous Vec | 10 | 13.925 | 8.30 | 246.23 |
+| Shiori chunked Serde | 10 | 160.726 | 9.17 | 275.69 |
+| toml-spanner 1.0.3 native derive Vec | 1 | 314.954 | 1.00 | 828.44 |
+| toml 1.2.3 whole Serde Vec | 1 | 1358.525 | 0.86 | 2557.88 |
 
-分块 10 线程加速比为 6.43 倍，吞吐 8.17 GiB/s。四种强类型实现都借用原文字符串。计时前对照整份 Serde 结果，逐条比较所有字段及文档元数据。连续 Vec 需要额外合并分块。`toml-spanner` 使用其原生派生宏和日期类型，先解析进 arena 再映射到等价结构。
+The ten-thread chunked path achieved 6.43× speedup and 8.17 GiB/s. All four typed implementations borrowed strings. We compared metadata and every field with a complete Serde parse before timing. A contiguous Vec requires merging blocks. toml-spanner parses into an arena before mapping to the equivalent native struct and date types.
 
-| 完整通用文档树 | 线程 | 耗时 ms | 平均核数 | 峰值 RSS MiB |
+| Generic document tree | Threads | Latency ms | Avg. cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: |
 | Shiori Table | 1 | 986.065 | 1.00 | 748.05 |
 | Shiori Table | 10 | 378.255 | 4.48 | 822.98 |
 | [toml-spanner](https://docs.rs/crate/toml-spanner/1.0.3) | 1 | 292.070 | 1.00 | 828.42 |
 | C++ [toml++ 3.5.2](https://github.com/marzer/tomlplusplus/releases/tag/v3.5.2) | 1 | 748.746 | 1.00 | 975.61 |
 
-通用树仅在调用方显式请求时构造。此处各库使用自己的树布局、所有权和分配方式。`toml-spanner` 在这个任务上最快。Shiori 在通用树路径跳过了无需保留的临时位置换算。用户提供的 Serde 类型仍获得文档绝对跨度。
+Only an explicit request builds a generic tree. Each library uses its own representation and allocator strategy. toml-spanner was fastest here. Shiori skips transient span conversions for the generic tree and preserves absolute spans for user-defined Serde types.
 
-## 首轮从文件编辑
+## Initial file editing
 
-每 10,000 条记录选取一条，等长替换 62 个 `name` 值，合计 852 字节。所有实现都要打开源文件、在同一文件系统暂存并重命名。没有调用 `fsync`。计时结束后用独立的 Python 脚本逐段对照替换文本和所有未改动字节。已知偏移组预先给出相同的替换范围。按键定位组自行找出范围，程序同时核对命中位置。
+The test replaces every 10,000th name with a string of the same length, totaling 62 edits and 852 bytes. Each method opens the source, stages a file on the same filesystem and renames it without `fsync`. A Python script checks all edited and untouched spans after timing. Known-offset methods receive the same original ranges. Lookup methods must find and confirm them.
 
-| 已知原文位置 | 线程 | 耗时 ms | 平均核数 | 峰值 RSS MiB |
+| Known offsets | Threads | Latency ms | Avg. cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: |
-| Shiori 克隆后差分保存 | 1 | 81.575 | 0.08 | 2.12 |
-| Shiori 克隆后差分保存 | 4 | 35.767 | 0.17 | 2.20 |
-| Shiori 克隆后差分保存 | 10 | 25.399 | 0.32 | 2.47 |
+| Shiori clone and patch | 1 | 81.575 | 0.08 | 2.12 |
+| Shiori clone and patch | 4 | 35.767 | 0.17 | 2.20 |
+| Shiori clone and patch | 10 | 25.399 | 0.32 | 2.47 |
 | C++ clonefile + pwrite | 1 | 56.038 | 0.12 | 1.41 |
-| C++ clonefile + GCD 并行 pwrite | 系统调度 | 29.321 | 0.23 | 1.66 |
-| Shiori 强制完整输出 | 1 | 2465.694 | 0.01 | 2.53 |
-| Shiori 强制完整输出 | 10 | 1869.045 | 0.04 | 8.83 |
-| C++ mmap + writev 完整输出 | 1 | 1712.505 | 0.02 | 101.41 |
+| C++ clonefile + GCD parallel pwrite | System | 29.321 | 0.23 | 1.66 |
+| Shiori forced full rewrite | 1 | 2465.694 | 0.01 | 2.53 |
+| Shiori forced full rewrite | 10 | 1869.045 | 0.04 | 8.83 |
+| C++ mmap + writev full rewrite | 1 | 1712.505 | 0.02 | 101.41 |
 
-克隆组测 11 轮，表中为增加 GCD 对照后的第二次实验。第一次实验中 Shiori 10 线程和 C++ 单线程分别为 33.302 ms 和 75.432 ms。存储延迟波动较大，不能据此认定两种并行实现有稳定的速度差。克隆时 852 字节是显式写入的字节数，APFS 仍涉及块复制和元数据操作。完整输出组测 5 轮，默认工作块 512 KiB。此时 C++ 单线程在这块盘上更快。Shiori 10 线程相对自身单线程提速 1.32 倍，CPU 占用很低。
+These clone results come from the second run, which added GCD. Clone methods ran 11 rounds. Shiori on ten threads and single-threaded C++ took 33.302 and 75.432 ms in the first run. Storage varied too much to infer a stable advantage between parallel methods. Cloning writes 852 bytes explicitly, with additional APFS block and metadata operations. Full rewrites ran five rounds with 512 KiB Shiori blocks. Single-threaded C++ was faster on this drive. Shiori gained 1.32× going from one thread to ten and used little CPU.
 
-| 自行查找目标并保存 | 线程 | 耗时 ms | 平均核数 | 峰值 RSS MiB |
+| Locate and save | Threads | Latency ms | Avg. cores | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: |
-| Shiori 扫描与差分保存 | 4 | 208.210 | 0.95 | 2.55 |
-| Shiori 扫描与完整输出 | 4 | 2507.862 | 0.10 | 4.61 |
-| toml-spanner 解析与切片输出 | 1 | 2417.897 | 0.14 | 828.06 |
-| toml_edit 0.25.22 解析与切片输出 | 1 | 5294.487 | 0.45 | 2541.31 |
+| Shiori scan and patch | 4 | 208.210 | 0.95 | 2.55 |
+| Shiori scan and full rewrite | 4 | 2507.862 | 0.10 | 4.61 |
+| toml-spanner parse and write slices | 1 | 2417.897 | 0.14 | 828.06 |
+| toml_edit 0.25.22 parse and write slices | 1 | 5294.487 | 0.45 | 2541.31 |
 
-Shiori 只做词法定位，搜索顺序执行，随后并行输出。两个 Rust 对照都解析完整文档并使用各自的位置索引，按原文切片写入，避免重新格式化。它们提供更完整的语法检查。差分保存测 7 轮，完整输出测 5 轮，toml_edit 测 3 轮。Shiori 的完整输出在增加行号跟踪前后分别测得 2087.675 ms 和 2507.862 ms，波动足以影响排序。
+This earlier Shiori path locates values sequentially with a lexical scan before writing in parallel. The Rust baselines parse the full document and write original slices based on their source positions, with more complete syntax checks. Differential saves ran seven rounds, full output five and toml_edit three. Shiori full-output times before and after adding line tracking were 2087.675 and 2507.862 ms. Storage variation can affect the ranking.
 
-另一组密集改写用 `rewrite_to` 改动全部 627,991 个名字，替换长度保持一致。单线程 5 轮中位数为 2472.993 ms，平均 0.12 核，峰值 RSS 2.58 MiB。它只缓存当前替换和三个 128 KiB 窗口。原始输出中的 `block` 参数只对并行保存计划生效。
+A separate dense rewrite changed all 627,991 names without changing lengths. Single-threaded `rewrite_to` took 2472.993 ms over five rounds, averaged 0.12 cores and peaked at 2.58 MiB RSS. It buffers one replacement and three 128 KiB windows. The logged `block` setting applies only to parallel save plans.
 
-## 按逻辑路径批量定位
+## Batch lookup by logical path
 
-[批量写入原始记录](m4-batch.txt) · [复现脚本](batch.sh)
+[Raw batch results](m4-batch.txt) · [Driver](batch.sh)
 
-命令用 `section("record").at(i).key("name")` 定位同样的 62 个目标。没有提前建立索引，也不向批量接口传入原始字节范围。计入打开源文件、收集命令、检查冲突、查找目标和生成计划。每轮都对照独立脚本给出的目标范围。下表每组预热一次再测 11 轮。
+Each query used `section("record").at(i).key("name")` for the same 62 targets, starting without an index or byte ranges. Timing includes opening the file, gathering commands, checking conflicts, lookup and planning. We checked positions against the independent reference after each round. Each configuration warmed up once and ran 11 timed rounds.
 
-| 批量定位线程数 | 中位耗时 ms | 平均核数 | 峰值 RSS MiB |
+| Lookup threads | Median ms | Avg. cores | Peak RSS MiB |
 | ---: | ---: | ---: | ---: |
 | 1 | 65.809 | 0.94 | 3.00 |
 | 2 | 33.216 | 1.90 | 3.25 |
@@ -140,29 +142,29 @@ Shiori 只做词法定位，搜索顺序执行，随后并行输出。两个 Rus
 | 8 | 16.031 | 5.55 | 4.91 |
 | 10 | 12.707 | 6.93 | 5.28 |
 
-这组独立的线程扩展测试中，10 线程加速 5.18 倍。对简单单行记录，在 128 KiB 窗口内检查完整边界，跳过未选中字段的事件生成。复杂块仍走原来的词法扫描。[此前版本](m4-batch-before.txt) 同一脚本的 10 线程定位为 38.821 ms。顺序 `rewrite` 本次定位为 203.655 ms。另测 7 轮带保存的批量和顺序路径，分别为 44.324 ms 和 211.759 ms，均使用 10 线程池并显式写入 852 字节。顺序对照按匹配的键计数，批量 API 按表数组元素计数。该数据集中每条记录恰好包含一个名字。
+This separate thread-scaling run achieved 5.18× on ten threads. The version under test checked complete boundaries for simple records in 128 KiB windows and skipped events for unselected fields. Complex blocks used the lexical scanner. The [earlier implementation](m4-batch-before.txt) took 38.821 ms on ten threads with the same script. A sequential `rewrite` scan took 203.655 ms. Including saves in a separate seven-round test, batch and sequential lookup took 44.324 and 211.759 ms in a ten-thread pool and explicitly wrote 852 bytes. Sequential lookup counted matching keys. The batch API counted table rows. Each row in this fixture had one name.
 
-同一批只涉及一种顶层表数组，任务可独立计算候选切点、统计元素和验证词法边界。这份样本用 200 个分块，在一次收集后换算全局序号，重读目标所在的短区间。分块后出现的定位和保存阶段有顺序依赖。混合表和多层表数组走一般扫描，不能据此推算并行加速比。生成密集样本后可单独执行 `./benchmarks/batch.sh`，无需 C++ 工具链。
+With one top-level array of tables, workers can choose cuts, count records and check lexical boundaries independently. The 200 blocks in this run produced global ordinals in one collection step, then the editor reread short spans near the targets. Saving depends on the completed lookup. Mixed tables and nested arrays of tables can use the general scanner. Run `./benchmarks/batch.sh` separately after generating the dense fixture. It needs no C++ toolchain.
 
-## 可选的索引
+## Optional indexes
 
-对原始文件建一次索引后，重复使用它执行相同的 62 个修改，输出到另一文件。每组在 5 个独立进程中测量，下表为各进程结果的中位数。选择 62 行时，扫描期间只记录每隔 10,000 条记录选中的名字所在的行号和范围。
+Each process indexed the original once and used the index to edit the same 62 names into a separate file. Tables report the median across five processes. The line-number index retains only the selected assignments, one per 10,000 records.
 
-| 索引内容 | 首次建索引 ms | 热查找 ns/次 | 查找并保存 ms | 峰值 RSS MiB |
+| Index | Build ms | Hot lookup ns/op | Lookup and save ms | Peak RSS MiB |
 | --- | ---: | ---: | ---: | ---: |
-| 表头和键，627,991 个名字 | 202.333 | 21.00 | 34.931 | 18.39 |
-| 目标行号，62 个名字 | 192.580 | 6.23 | 32.794 | 2.42 |
+| Header and key, 627,991 names | 202.333 | 21.00 | 34.931 | 18.39 |
+| Line number, 62 names | 192.580 | 6.23 | 32.794 | 2.42 |
 
-首次构建包含打开文件、逐个定位赋值和填充索引。热查找为 7 轮中位数，每轮重复同一批 62 个位置 10,000 次，返回原文件字节范围，包含循环开销。这组小规模热数据的时间无法代表随机冷缓存查找。保存列在现有索引上测 11 轮，含重新打开原文件、查询位置、生成计划与 4 线程差分保存。每个进程只建一次索引。
+Index construction includes opening the file, finding assignments and filling the index. Hot lookup is the median of seven rounds, each repeating all 62 lookups 10,000 times and returning original byte ranges. It includes loop overhead. This tiny hot set cannot predict cold random-access latency. Saves ran 11 rounds and included reopening the file, querying the existing index and applying a four-thread differential save.
 
-## 复现步骤
+## Reproduce the results
 
 ```sh
 ./fixtures/generate.sh
 ./benchmarks/compare.sh
 ```
 
-- 依赖 Rust 1.95、curl、Node 24、Python 3 和 C++20 编译器。在 macOS 上记录峰值 RSS 和运行 APFS 克隆对照。其他支持 POSIX 的系统可以运行通用部分。测试未覆盖 Windows。运行前为整份解析器预留数 GiB 可用内存。
-- [样本生成脚本](../fixtures/generate.sh) 下载 [SampleTestFiles 的生成器](https://www.sampletestfiles.com/sample-files/toml/100mb/)，在限制文件访问的 Node 环境中执行。原始流式分支仅生成 814 条记录并用注释填充。密集版将阈值从 32 MiB 调至 128 MiB，生成网页列出的 627,991 条记录。两者各 100 MiB，属于合成测试文件。脚本保留已有的同名样本。
-- [比较脚本](compare.sh) 下载固定版本的 toml++ 单头文件并编译 [C++ 基线](baseline.cpp)。生成的文件、依赖和二进制都留在本地。可单独传入 `strong`、`parse`、`edit`、`clone`、`index` 或 `dense`。输出文件暂存在构建目录。差分组需要源文件和目标目录位于支持克隆的同一文件系统，查看 `cloned` 字段确定实际路径。强基线的保存对照仅在支持克隆的 macOS 文件系统运行，其他系统仍可测定位与解码。
-- [Rust 解析基准](../examples/throughput.rs) 和 [编辑基准](../examples/patch.rs) 也可独立运行。先执行 `cargo build --release --examples`，再执行 `./benchmarks/run.sh` 可另外测量块大小、注释密集样本、64 MiB 数组和约 61 MiB 的普通表集合。
+- Use Rust 1.95, curl, Node 24, Python 3 and a C++20 compiler. The macOS runs include peak RSS and APFS clone comparisons. Other POSIX systems can run the portable subset. We did not benchmark Windows. Allow several GiB of free memory for full parsers.
+- The [fixture script](../fixtures/generate.sh) downloads the [SampleTestFiles generator](https://www.sampletestfiles.com/sample-files/toml/100mb/) and runs it with restricted filesystem access in Node. Its streaming branch creates 814 rows followed by padding comments. The dense variant raises the threshold from 32 to 128 MiB to produce the advertised 627,991 rows. Both synthetic fixtures are 100 MiB. The script keeps existing files of the same name.
+- The [comparison driver](compare.sh) downloads the pinned toml++ header and builds the [C++ baseline](baseline.cpp) locally. Pass `strong`, `parse`, `edit`, `clone`, `index` or `dense` for one group. Outputs go in the build directory. Cloning requires a compatible filesystem shared by source and target. Check `cloned` in the logs. The matched clone-and-save comparison requires a macOS volume with cloning support. Other systems can measure lookup and decoding.
+- Run the [Rust decoder](../examples/throughput.rs) and [editor](../examples/patch.rs) independently with `cargo build --release --examples` followed by `./benchmarks/run.sh` for block sizes, padded input, a 64 MiB array and roughly 61 MiB of ordinary tables.
