@@ -1,8 +1,8 @@
 //! Deliveries, not only results: which rows reach a callback, how often and
 //! in which order, for every window and block size around the hard cases.
-use par_toml::rows::BoxError;
-use par_toml::{Parser, RowStats, RowsError, TomlRow};
 use serde::Deserialize;
+use shiori_parse::rows::BoxError;
+use shiori_parse::{Parser, RowStats, RowsError, TomlRow};
 use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::ops::Range;

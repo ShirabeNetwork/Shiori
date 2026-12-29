@@ -1,5 +1,5 @@
-//! Derive macros for [`par-toml`](https://docs.rs/par-toml/).
-//! Use the re-exports from `par_toml` to keep the runtime and generated code in sync.
+//! Derive macros for [`shiori-parse`](https://docs.rs/shiori-parse/).
+//! Use the re-exports from `shiori_parse` to keep the runtime and generated code in sync.
 #![forbid(unsafe_code)]
 
 use proc_macro::TokenStream;
@@ -62,22 +62,22 @@ fn expand(input: DeriveInput, row: bool) -> Result<Tokens> {
         serde_attrs(&input.attrs, String::new(), true)?;
     }
     let mut generics = input.generics.clone();
-    let mut de: syn::LifetimeParam = parse_quote!('__par_toml);
+    let mut de: syn::LifetimeParam = parse_quote!('__shiori_parse);
     for lt in input.generics.lifetimes() {
         de.bounds.push(lt.lifetime.clone());
     }
     generics.params.insert(0, syn::GenericParam::Lifetime(de));
     let (impl_generics, _, constraints) = generics.split_for_impl();
     let (_, ty, _) = input.generics.split_for_impl();
-    let rt = quote!(::par_toml);
+    let rt = quote!(::shiori_parse);
     if row {
-        let family = family(&input);
+        let family = family(&input, &rt);
         if serde_only {
             return Ok(quote! {
                 #family
-                impl #impl_generics #rt::TomlRow<'__par_toml> for #name #ty #constraints {
+                impl #impl_generics #rt::TomlRow<'__shiori_parse> for #name #ty #constraints {
                     const DIRECT: bool = false;
-                    fn read(_: &mut #rt::__private::Cursor<'__par_toml>) -> Option<Self> {
+                    fn read(_: &mut #rt::__private::Cursor<'__shiori_parse>) -> Option<Self> {
                         None
                     }
                 }
@@ -119,9 +119,9 @@ fn expand(input: DeriveInput, row: bool) -> Result<Tokens> {
         }
         return Ok(quote! {
             #family
-            impl #impl_generics #rt::TomlRow<'__par_toml> for #name #ty #constraints {
+            impl #impl_generics #rt::TomlRow<'__shiori_parse> for #name #ty #constraints {
                 #[inline]
-                fn read(cursor: &mut #rt::__private::Cursor<'__par_toml>) -> Option<Self> {
+                fn read(cursor: &mut #rt::__private::Cursor<'__shiori_parse>) -> Option<Self> {
                     // Stable producer order: compare literal "key = " prefixes.
                     // Retry the same row with field dispatch on a mismatch.
                     let mut c = *cursor;
@@ -155,7 +155,7 @@ fn expand(input: DeriveInput, row: bool) -> Result<Tokens> {
             })?;
             let call = match kind.to_string().as_str() {
                 "rows" => {
-                    quote!(#rt::__private::rows::<Self,#inner>(input, parser, #key, <#inner as #rt::TomlRow<'__par_toml>>::read))
+                    quote!(#rt::__private::rows::<Self,#inner>(input, parser, #key, <#inner as #rt::TomlRow<'__shiori_parse>>::read))
                 }
                 "serde_rows" => {
                     quote!(#rt::__private::rows::<Self,#inner>(input, parser, #key, |_| None))
@@ -178,8 +178,8 @@ fn expand(input: DeriveInput, row: bool) -> Result<Tokens> {
     }
     let body = plan.ok_or_else(||Error::new_spanned(name,"mark one field with #[parallel(rows)], #[parallel(serde_rows)], #[parallel(tables)] or #[parallel(array)]"))?;
     Ok(quote! {
-        impl #impl_generics #rt::TomlDecode<'__par_toml> for #name #ty #constraints {
-            fn accelerated(input: #rt::Input<'__par_toml>, parser: #rt::Parser) -> Option<(Self, #rt::Stats)> {
+        impl #impl_generics #rt::TomlDecode<'__shiori_parse> for #name #ty #constraints {
+            fn accelerated(input: #rt::Input<'__shiori_parse>, parser: #rt::Parser) -> Option<(Self, #rt::Stats)> {
                 #body
             }
         }
@@ -200,7 +200,7 @@ fn serde_only(attrs: &[Attribute]) -> Result<bool> {
 
 // The same struct for every borrow. A row with type parameters has no single
 // family, but still works with parallel(rows).
-fn family(input: &DeriveInput) -> Option<Tokens> {
+fn family(input: &DeriveInput, rt: &Tokens) -> Option<Tokens> {
     if input.generics.type_params().next().is_some() {
         return None;
     }
@@ -210,13 +210,13 @@ fn family(input: &DeriveInput) -> Option<Tokens> {
             let id = &c.ident;
             quote!(#id)
         }
-        _ => quote!('__par_toml),
+        _ => quote!('__shiori_parse),
     });
     let args = (!input.generics.params.is_empty()).then(|| quote!(<#(#args),*>));
     let (impl_generics, ty, constraints) = input.generics.split_for_impl();
     Some(quote! {
-        impl #impl_generics ::par_toml::RowFamily for #name #ty #constraints {
-            type Row<'__par_toml> = #name #args;
+        impl #impl_generics #rt::RowFamily for #name #ty #constraints {
+            type Row<'__shiori_parse> = #name #args;
         }
     })
 }

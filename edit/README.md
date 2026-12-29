@@ -10,7 +10,7 @@ Read, slice and edit large TOML files by byte range. The editor accepts a regula
 cargo add shiori-edit
 ```
 
-The file examples use `tempfile` to create disposable directories. Run `cargo add tempfile` to try them. [Editor API](https://docs.rs/shiori-edit/latest/shiori_edit/) · [Parallel parser guide](https://docs.rs/par-toml/latest/par_toml/)
+The file examples use `tempfile` to create disposable directories. Run `cargo add tempfile` to try them. [Editor API](https://docs.rs/shiori-edit/latest/shiori_edit/) · [Parallel parser guide](https://docs.rs/shiori-parse/latest/shiori_parse/)
 
 ## Choose STREAM or FULL
 
@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `Editor::open` and `Document::open` default to `STREAM` and read from a regular file on demand. `FULL` loads a contiguous buffer once when the editor opens. A `Document` reopens its file on each batch, so FULL reloads the file each time. Both modes retain the original file handle. The output strategy is independent of the loader. FULL can save only changed ranges, and STREAM can emit a complete output.
 
-In 0.2, `editor.reader()` exposes the source snapshot as a sequential `std::io::Read` and replaces `for_each_row_batch`. A custom decoder can read from it directly. For typed rows, use the [par-toml row API](../README.md#choose-a-loading-mode) to handle headers, metadata, batching and decoding. For example, `parser.stream::<Item>("item", editor.reader()).filter(|row| row.active).count()?` counts active rows. The editor itself has no dependency on the parser.
+In 0.2, `editor.reader()` exposes the source snapshot as a sequential `std::io::Read` and replaces `for_each_row_batch`. A custom decoder can read from it directly. For typed rows, use the [shiori-parse row API](../README.md#choose-a-loading-mode) to handle headers, metadata, batching and decoding. For example, `parser.stream::<Item>("item", editor.reader()).filter(|row| row.active).count()?` counts active rows. The editor itself has no dependency on the parser.
 
 ## Commit a batch of edits
 

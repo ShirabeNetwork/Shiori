@@ -2,17 +2,17 @@
 
 [English](README.md) ｜ **中文**
 
-# par-toml-derive
+# shiori-parse-derive
 
-[Shiori 并行 TOML 解析器](https://crates.io/crates/par-toml)的派生宏。直接从 `par_toml` 导入两个宏即可，Cargo 会自动选择匹配版本。
+[Shiori 并行 TOML 解析器](https://crates.io/crates/shiori-parse)的派生宏。直接从 `shiori_parse` 导入两个宏即可，Cargo 会自动选择匹配版本。
 
 ```sh
-cargo add par-toml
+cargo add shiori-parse
 cargo add serde --features derive
 ```
 
 ```rust
-use par_toml::{TomlDecode, TomlRow};
+use shiori_parse::{TomlDecode, TomlRow};
 use serde::Deserialize;
 
 #[derive(Deserialize, TomlRow)]
@@ -26,8 +26,8 @@ struct Catalog {
     item: Vec<Item>,
 }
 
-fn main() -> Result<(), par_toml::Error> {
-    let catalog: Catalog = par_toml::from_str("[[item]]\nid = 7\n")?;
+fn main() -> Result<(), shiori_parse::Error> {
+    let catalog: Catalog = shiori_parse::from_str("[[item]]\nid = 7\n")?;
     assert_eq!(catalog.item[0].id, 7);
     Ok(())
 }

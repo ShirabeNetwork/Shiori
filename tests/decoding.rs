@@ -1,5 +1,5 @@
-use par_toml::{Chunks, Datetime, Parser, Path, Table, TomlDecode, TomlRow};
 use serde::Deserialize;
+use shiori_parse::{Chunks, Datetime, Parser, Path, Table, TomlDecode, TomlRow};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Deserialize, TomlRow, PartialEq)]
@@ -265,7 +265,7 @@ fn numbers_and_chunk_iteration() {
     );
     assert_eq!(doc.row.into_vec().len(), 50);
     for bad in ["2025-02-29", "2024-02-30", "2024-13-01", "2024-00-01"] {
-        assert!(par_toml::from_str::<Batch>(&s.replace("2024-02-29", bad)).is_err());
+        assert!(shiori_parse::from_str::<Batch>(&s.replace("2024-02-29", bad)).is_err());
     }
 }
 
@@ -350,7 +350,7 @@ fn float_overflow_and_calendar_validation() {
             for d in [0, 1, 28, 29, 30, 31, 32] {
                 let t = format!("date=[{y:04}-{m:02}-{d:02}]");
                 assert_eq!(
-                    par_toml::from_str::<Dates>(&t),
+                    shiori_parse::from_str::<Dates>(&t),
                     toml::from_str::<Dates>(&t),
                     "{t}"
                 );

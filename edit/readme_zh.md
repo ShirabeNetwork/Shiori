@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `Editor::open` 和 `Document::open` 默认采用 `STREAM`，从普通文件按需读取。`FULL` 在打开编辑器时读完一次并持有连续缓冲区。`Document` 每批重新打开文件，所以选择 `FULL` 时每批都要重新读入。两者都保留原始文件句柄。加载方式独立于输出策略，`FULL` 也能差分保存，`STREAM` 也能生成整份输出。
 
-在 0.2 中，`editor.reader()` 提供原始快照的顺序 `std::io::Read` 接口，取代原来的 `for_each_row_batch`。自定义解码器也能直接读取它。需要消费强类型行时，用 [par-toml 的行 API](../readme_zh.md#选择文件加载方式) 处理表头、元数据、分批和解码。比如 `parser.stream::<Item>("item", editor.reader()).filter(|row| row.active).count()?`。编辑器本身依然不依赖解析器。
+在 0.2 中，`editor.reader()` 提供原始快照的顺序 `std::io::Read` 接口，取代原来的 `for_each_row_batch`。自定义解码器也能直接读取它。需要消费强类型行时，用 [shiori-parse 的行 API](../readme_zh.md#选择文件加载方式) 处理表头、元数据、分批和解码。比如 `parser.stream::<Item>("item", editor.reader()).filter(|row| row.active).count()?`。编辑器本身依然不依赖解析器。
 
 ## 一批逻辑路径，一次提交
 

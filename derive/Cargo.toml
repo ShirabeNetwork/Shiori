@@ -1,11 +1,11 @@
 [package]
-name = "par-toml-derive"
-version = "0.2.0"
+name = "shiori-parse-derive"
+version = "0.2.1"
 edition = "2024"
 readme = "CRATES.md"
 license-file = "../LICENSE"
 repository = "https://github.com/ShirabeNetwork/Shiori"
-description = "TomlDecode and TomlRow derive macros for Shiori's par-toml decoder"
+description = "TomlDecode and TomlRow derive macros for shiori-parse"
 keywords = ["toml", "serde", "derive", "parallel", "shiori"]
 categories = ["parser-implementations", "encoding"]
 include = ["/src/**", "/README.md", "/readme_zh.md", "/CRATES.md"]

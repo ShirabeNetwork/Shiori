@@ -1,4 +1,4 @@
-use par_toml::{Parser, Table};
+use shiori_parse::{Parser, Table};
 use std::collections::BTreeSet;
 
 #[test]

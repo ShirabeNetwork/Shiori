@@ -154,36 +154,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "par-toml"
-version = "0.2.0"
-dependencies = [
- "cpu-time",
- "memchr",
- "par-toml-derive",
- "rayon",
- "rustix",
- "serde",
- "shiori-edit 0.1.0",
- "shiori-edit 0.2.0",
- "simdutf8",
- "tempfile",
- "toml",
- "toml-spanner",
- "toml-test-data",
- "toml_edit",
- "toml_parser",
-]
-
-[[package]]
-name = "par-toml-derive"
-version = "0.2.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "proc-macro2"
 version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -305,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "shiori-edit"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "memchr",
  "rayon",
@@ -315,6 +285,36 @@ dependencies = [
  "toml-test-data",
  "toml_datetime",
  "toml_parser",
+]
+
+[[package]]
+name = "shiori-parse"
+version = "0.2.1"
+dependencies = [
+ "cpu-time",
+ "memchr",
+ "rayon",
+ "rustix",
+ "serde",
+ "shiori-edit 0.1.0",
+ "shiori-edit 0.2.1",
+ "shiori-parse-derive",
+ "simdutf8",
+ "tempfile",
+ "toml",
+ "toml-spanner",
+ "toml-test-data",
+ "toml_edit",
+ "toml_parser",
+]
+
+[[package]]
+name = "shiori-parse-derive"
+version = "0.2.1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

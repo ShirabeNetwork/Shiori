@@ -2,17 +2,17 @@
 
 **English** ｜ [中文](readme_zh.md)
 
-# par-toml-derive
+# shiori-parse-derive
 
-The derive macros for [Shiori's parallel TOML parser](https://crates.io/crates/par-toml). Import both macros from `par_toml`. Cargo selects the matching version of this crate automatically.
+The derive macros for [Shiori's parallel TOML parser](https://crates.io/crates/shiori-parse). Import both macros from `shiori_parse`. Cargo selects the matching version of this crate automatically.
 
 ```sh
-cargo add par-toml
+cargo add shiori-parse
 cargo add serde --features derive
 ```
 
 ```rust
-use par_toml::{TomlDecode, TomlRow};
+use shiori_parse::{TomlDecode, TomlRow};
 use serde::Deserialize;
 
 #[derive(Deserialize, TomlRow)]
@@ -26,8 +26,8 @@ struct Catalog {
     item: Vec<Item>,
 }
 
-fn main() -> Result<(), par_toml::Error> {
-    let catalog: Catalog = par_toml::from_str("[[item]]\nid = 7\n")?;
+fn main() -> Result<(), shiori_parse::Error> {
+    let catalog: Catalog = shiori_parse::from_str("[[item]]\nid = 7\n")?;
     assert_eq!(catalog.item[0].id, 7);
     Ok(())
 }
@@ -38,7 +38,7 @@ fn main() -> Result<(), par_toml::Error> {
 - For `rows`, derive `TomlRow` and `Deserialize` on each row type. The generated decoder matches bare keys and their quoted spellings. String escapes are decoded directly into supported fields.
 - For custom Serde behavior or nested rows, use `serde_rows` and derive only `Deserialize` on the row. The parser then invokes Serde for each block.
 
-See the [parser guide](https://docs.rs/par-toml/latest/par_toml/) for borrowing, fallback behavior and examples.
+See the [parser guide](https://docs.rs/shiori-parse/latest/shiori_parse/) for borrowing, fallback behavior and examples.
 
 ## License
 

@@ -11,7 +11,7 @@
 //! | [`fold`](Rows::fold) + [`reduce`](Fold::reduce) | Folds in the decoding loop, merges per task | Partial results merge in source order |
 //!
 //! ```
-//! use par_toml::{Parser, TomlRow};
+//! use shiori_parse::{Parser, TomlRow};
 //! use serde::Deserialize;
 //!
 //! #[derive(Deserialize, TomlRow)]
@@ -20,7 +20,7 @@
 //!     price: f64,
 //! }
 //!
-//! fn main() -> Result<(), par_toml::RowsError> {
+//! fn main() -> Result<(), shiori_parse::RowsError> {
 //!     let text = "[[item]]\nname = 'tea'\nprice = 4.5\n[[item]]\nname = 'jam'\nprice = 3.0\n";
 //!     let parser = Parser::default();
 //!
@@ -262,7 +262,7 @@ impl Parser {
     /// from the input itself, so results can keep references into it.
     ///
     /// ```
-    /// # use par_toml::{Parser, TomlRow};
+    /// # use shiori_parse::{Parser, TomlRow};
     /// # use serde::Deserialize;
     /// # use std::collections::BTreeMap;
     /// #[derive(Deserialize, TomlRow)]
@@ -280,7 +280,7 @@ impl Parser {
     ///         a
     ///     })?;
     /// assert_eq!(units["Kyoto"], 7);
-    /// # Ok::<(), par_toml::RowsError>(())
+    /// # Ok::<(), shiori_parse::RowsError>(())
     /// ```
     pub fn rows<'a, T: RowFamily>(
         &self,

@@ -1,8 +1,8 @@
 //! Synthetic layouts with no external fixtures. Pass `escaped` for the string workload.
 use cpu_time::ProcessTime;
-use par_toml::{Chunks, Parser, TomlDecode, TomlRow};
 use rayon::{ThreadPoolBuilder, prelude::*};
 use serde::Deserialize;
+use shiori_parse::{Chunks, Parser, TomlDecode, TomlRow};
 use std::{collections::BTreeMap, fmt::Write, hint::black_box, time::Instant};
 
 #[derive(Deserialize, TomlDecode)]

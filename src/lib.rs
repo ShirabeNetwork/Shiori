@@ -9,10 +9,10 @@ mod row;
 pub mod rows;
 mod split;
 
-pub use par_toml_derive::{TomlDecode, TomlRow};
 pub use row::{RowFamily, TomlRow};
 pub use rows::{RowContext, RowStats, Rows, RowsError};
 use serde::Deserialize;
+pub use shiori_parse_derive::{TomlDecode, TomlRow};
 use std::ops::Range;
 pub use toml::{Table, Value, de::Error, value::Datetime};
 

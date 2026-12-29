@@ -10,14 +10,16 @@
 
 ```toml
 [dependencies]
-par-toml = "0.2"
+shiori-parse = "0.2"
 serde = { version = "1", features = ["derive"] }
 shiori-edit = "0.2"
 ```
 
-只做解析时添加 [`par-toml`](https://crates.io/crates/par-toml) 和 Serde 即可。[派生宏](https://crates.io/crates/par-toml-derive)已由 `par-toml` 导出。只做编辑时单独添加 [`shiori-edit`](https://crates.io/crates/shiori-edit) 即可。文件示例用 `tempfile` 创建临时目录，可用 `cargo add tempfile` 安装。
+只做解析时添加 [`shiori-parse`](https://crates.io/crates/shiori-parse) 和 Serde 即可。[派生宏](https://crates.io/crates/shiori-parse-derive)已由 `shiori-parse` 导出。只做编辑时单独添加 [`shiori-edit`](https://crates.io/crates/shiori-edit) 即可。文件示例用 `tempfile` 创建临时目录，可用 `cargo add tempfile` 安装。
 
-[解析 API](https://docs.rs/par-toml/latest/par_toml/) · [编辑 API](https://docs.rs/shiori-edit/latest/shiori_edit/) · [跑分图](#实测摘要) · [基准与复现](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/readme_zh.md)
+从 `par-toml` 0.2 迁移时，将依赖名改为 `shiori-parse`，Rust 路径从 `par_toml::` 改为 `shiori_parse::`。`TomlRow` 和 `TomlDecode` 直接从 `shiori_parse` 导入。
+
+[解析 API](https://docs.rs/shiori-parse/latest/shiori_parse/) · [编辑 API](https://docs.rs/shiori-edit/latest/shiori_edit/) · [跑分图](#实测摘要) · [基准与复现](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/readme_zh.md)
 
 | 使用场景 | 入口 | 输入和内存 |
 | --- | --- | --- |
@@ -27,13 +29,13 @@ shiori-edit = "0.2"
 | 借用内存或自定义存储 | `Editor::from_source`、`Plan::write_into`、`write_parallel`、`write_delta` | `ReadAt` 接入快照，输出到切片或并发的 `WriteAt` 目标 |
 | 反复查找记录或按行修改 | `Editor::index`、`index_lines` | 只为选中的键或行保留字节范围 |
 | 几乎每条都要改 | `Editor::rewrite_to` | 顺序流式输出，只缓存当前替换和固定大小的窗口 |
-| 读取强类型数据 | `par-toml` 和 `par-toml-derive` | 从内存中的 `&[u8]` 或 `&str` 并行解码到 Rust 结构 |
-| 显式请求动态文档树 | `par_toml::Table` 或 `Value` | 构造完整的通用结果，需预留相应内存 |
+| 读取强类型数据 | `shiori-parse` 导出的 `TomlDecode` 和 `TomlRow` | 从内存中的 `&[u8]` 或 `&str` 并行解码到 Rust 结构 |
+| 显式请求动态文档树 | `shiori_parse::Table` 或 `Value` | 构造完整的通用结果，需预留相应内存 |
 
 ## 从字节直接解码
 
 ```rust
-use par_toml::{Chunks, Parser, TomlDecode, TomlRow};
+use shiori_parse::{Chunks, Parser, TomlDecode, TomlRow};
 use serde::Deserialize;
 
 #[derive(Deserialize, TomlRow)]
@@ -63,7 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 可以把 `Chunks<Route<'a>>` 换成 `Vec<Route<'a>>`。前者保留各块的分配，按原文顺序迭代，后者会在返回前合并成一段连续内存。确定能借用原文时用 `&str`。需要持有解码后的文本时用 `String`。混合场景可以给 `std::borrow::Cow<'a, str>` 字段标注 `#[serde(borrow)]`，普通文本直接借用，转义后需要新存储时才分配。
 
-只需要结果时用 `par_toml::from_str::<Config>(text)` 或 `par_toml::from_slice::<Config>(bytes)`。没有固定结构时可用 `par_toml::Table` 或 `par_toml::Value`，由通用 TOML 语法解析各块。自定义线程数时用 `rayon::ThreadPoolBuilder` 建立可复用的线程池，在 `pool.install` 中调用解析器。库不会改全局线程池。
+只需要结果时用 `shiori_parse::from_str::<Config>(text)` 或 `shiori_parse::from_slice::<Config>(bytes)`。没有固定结构时可用 `shiori_parse::Table` 或 `shiori_parse::Value`，由通用 TOML 语法解析各块。自定义线程数时用 `rayon::ThreadPoolBuilder` 建立可复用的线程池，在 `pool.install` 中调用解析器。库不会改全局线程池。
 
 ## 一批逻辑路径，一次提交
 
@@ -93,7 +95,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 通过 `shiori-edit` 读取时，默认的 `STREAM` 按需读取，`editor.reader()` 提供顺序读取接口。`FULL` 打开文件时一次读完，`editor.as_bytes()` 可以直接借用原文。两种模式使用同一个编辑规划器，均支持差分写入和原子替换。
 
 ```rust
-use par_toml::{Parser, TomlRow};
+use shiori_parse::{Parser, TomlRow};
 use serde::Deserialize;
 use shiori_edit::{Editor, FULL, STREAM};
 

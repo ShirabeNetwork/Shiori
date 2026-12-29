@@ -1,6 +1,6 @@
 ![Shiori — A CPU-parallel, streaming TOML parsing and editing library for Rust](https://raw.githubusercontent.com/ShirabeNetwork/Shiori/main/assets/shiori.png)
 
-# Shiori · par-toml
+# Shiori · shiori-parse
 
 [English](#english) ｜ [中文](#中文)
 
@@ -10,12 +10,12 @@ Decode large TOML arrays and tables in parallel on the CPU. Shiori generates a d
 
 ```toml
 [dependencies]
-par-toml = "0.2"
+shiori-parse = "0.2"
 serde = { version = "1", features = ["derive"] }
 ```
 
 ```rust
-use par_toml::{Parser, TomlRow};
+use shiori_parse::{Parser, TomlRow};
 use serde::Deserialize;
 
 #[derive(Deserialize, TomlRow)]
@@ -23,7 +23,7 @@ struct Item {
     id: u64,
 }
 
-fn main() -> Result<(), par_toml::RowsError> {
+fn main() -> Result<(), shiori_parse::RowsError> {
     let data = "[[item]]\nid = 7\n[[item]]\nid = 23\n";
     let threshold = 10;
     let count = Parser::default()
@@ -41,7 +41,7 @@ For string fields, `String` owns the decoded text. Use `#[serde(borrow)]` with `
 
 To keep a complete document, derive `TomlDecode` on the root and mark its large field with `#[parallel(rows)]`. Use `Chunks<T>` for ordered blocks or `Vec<T>` for a contiguous result. For incremental edits or parallel file output, pair the parser with [shiori-edit](https://crates.io/crates/shiori-edit).
 
-[English guide](https://docs.rs/crate/par-toml/latest/source/README.md) · [Parser API](https://docs.rs/par-toml/latest/par_toml/) · [Examples and benchmarks](https://docs.rs/crate/par-toml/latest/source/examples/)
+[English guide](https://docs.rs/crate/shiori-parse/latest/source/README.md) · [Parser API](https://docs.rs/shiori-parse/latest/shiori_parse/) · [Examples and benchmarks](https://docs.rs/crate/shiori-parse/latest/source/examples/)
 
 ## 中文
 
@@ -51,6 +51,6 @@ Shiori 在 CPU 上并行解码大型 TOML 数组和表。上例对内存中的 `
 
 需要完整文档时，在根结构体派生 `TomlDecode`，用 `#[parallel(rows)]` 指定主要字段。`Chunks<T>` 保留有序分块，`Vec<T>` 提供连续的结果。要局部编辑或并行输出文件，可配合 [shiori-edit](https://crates.io/crates/shiori-edit) 使用。
 
-[中文使用说明](https://docs.rs/crate/par-toml/latest/source/readme_zh.md) · [解析 API](https://docs.rs/par-toml/latest/par_toml/)
+[中文使用说明](https://docs.rs/crate/shiori-parse/latest/source/readme_zh.md) · [解析 API](https://docs.rs/shiori-parse/latest/shiori_parse/)
 
-[MIT + No Capture 1.1](https://docs.rs/crate/par-toml/latest/source/LICENSE) · `LicenseRef-MITNC-1.1` · Copyright (c) 2026 ShirabeNetwork
+[MIT + No Capture 1.1](https://docs.rs/crate/shiori-parse/latest/source/LICENSE) · `LicenseRef-MITNC-1.1` · Copyright (c) 2026 ShirabeNetwork

@@ -5,9 +5,9 @@ mod peak;
 mod spanner;
 mod support;
 use cpu_time::ProcessTime;
-use par_toml::{Chunks, Datetime, Parser, Stats, TomlDecode, TomlRow};
 use rayon::ThreadPoolBuilder;
 use serde::Deserialize;
+use shiori_parse::{Chunks, Datetime, Parser, Stats, TomlDecode, TomlRow};
 // The pre-0.2 file benchmark exercises its original raw batch adapter.
 use shiori_edit_v1::{Editor, FULL, STREAM};
 use std::{env, fs, hint::black_box, time::Instant};
@@ -223,7 +223,7 @@ fn main() {
             "serde" => measure!(SerdeDoc),
             "table" => {
                 let (doc, stats) = parser
-                    .parse_slice::<par_toml::Table>(black_box(&bytes))
+                    .parse_slice::<shiori_parse::Table>(black_box(&bytes))
                     .unwrap();
                 let rows = black_box(&doc)["record"].as_array().unwrap();
                 assert_eq!(

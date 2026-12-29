@@ -10,30 +10,32 @@ Shiori parses and edits large TOML files on multiple CPU cores. Decode records s
 
 ```toml
 [dependencies]
-par-toml = "0.2"
+shiori-parse = "0.2"
 serde = { version = "1", features = ["derive"] }
 shiori-edit = "0.2"
 ```
 
-For parsing, add [`par-toml`](https://crates.io/crates/par-toml) and Serde. The parser re-exports its [derive macros](https://crates.io/crates/par-toml-derive). For editing, [`shiori-edit`](https://crates.io/crates/shiori-edit) works on its own. The file examples use `tempfile` to create disposable directories. Run `cargo add tempfile` to try them.
+For parsing, add [`shiori-parse`](https://crates.io/crates/shiori-parse) and Serde. The parser re-exports its [derive macros](https://crates.io/crates/shiori-parse-derive). For editing, [`shiori-edit`](https://crates.io/crates/shiori-edit) works on its own. The file examples use `tempfile` to create disposable directories. Run `cargo add tempfile` to try them.
 
-[Parser API](https://docs.rs/par-toml/latest/par_toml/) · [Editor API](https://docs.rs/shiori-edit/latest/shiori_edit/) · [Latency charts](#measurements) · [Benchmarks](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md)
+To migrate from `par-toml` 0.2, replace the dependency with `shiori-parse` and change Rust paths from `par_toml::` to `shiori_parse::`. Import `TomlRow` and `TomlDecode` from `shiori_parse` as shown below.
+
+[Parser API](https://docs.rs/shiori-parse/latest/shiori_parse/) · [Editor API](https://docs.rs/shiori-edit/latest/shiori_edit/) · [Latency charts](#measurements) · [Benchmarks](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/README.md)
 
 | Task | API | Memory use |
 | --- | --- | --- |
 | Filter, aggregate or visit records | `Parser::stream`, `Parser::rows` | Borrow each row without keeping the whole document |
-| Decode typed records | `par-toml` with `TomlDecode` and `TomlRow` | Workers borrow from a byte slice or string |
+| Decode typed records | `shiori-parse` with `TomlDecode` and `TomlRow` | Workers borrow from a byte slice or string |
 | Edit several paths in one pass | `Document::batch_write` or `Batch::set` | Tracks requested paths and a sparse index for repeated rows |
 | Patch text or export a slice | `Editor` and `Plan` | Reads on demand and keeps patches and bounded buffers |
 | Work with memory or custom storage | `Editor::from_source`, `Plan::write_into`, `write_parallel`, `write_delta` | Reads a `ReadAt` snapshot and writes to a slice or a `WriteAt` destination |
 | Look up a key or line repeatedly | `Editor::index`, `index_lines` | Stores offsets only for selected keys or lines |
 | Rewrite most rows | `Editor::rewrite_to` | Streams the output using fixed windows and one replacement at a time |
-| Build a dynamic document | `par_toml::Table` or `Value` | Keeps the entire tree in memory |
+| Build a dynamic document | `shiori_parse::Table` or `Value` | Keeps the entire tree in memory |
 
 ## Decode records from bytes
 
 ```rust
-use par_toml::{Chunks, Parser, TomlDecode, TomlRow};
+use shiori_parse::{Chunks, Parser, TomlDecode, TomlRow};
 use serde::Deserialize;
 
 #[derive(Deserialize, TomlRow)]
@@ -63,7 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `Chunks<Route<'a>>` keeps each worker's allocation and iterates in source order. Use `Vec<Route<'a>>` to merge the blocks into one contiguous allocation. Use `&str` when every value can borrow from the input. Use `String` to own the decoded text, or `#[serde(borrow)]` with `std::borrow::Cow<'a, str>` to borrow plain text and allocate when unescaping requires it.
 
-Use `par_toml::from_str::<Config>(text)` or `par_toml::from_slice::<Config>(bytes)` when you only need the decoded value. For a dynamic schema, request `par_toml::Table` or `par_toml::Value`. To control concurrency, create a reusable pool with `rayon::ThreadPoolBuilder` and call the parser inside `pool.install`. Shiori leaves the global pool unchanged.
+Use `shiori_parse::from_str::<Config>(text)` or `shiori_parse::from_slice::<Config>(bytes)` when you only need the decoded value. For a dynamic schema, request `shiori_parse::Table` or `shiori_parse::Value`. To control concurrency, create a reusable pool with `rayon::ThreadPoolBuilder` and call the parser inside `pool.install`. Shiori leaves the global pool unchanged.
 
 ## Commit a batch of edits
 
@@ -93,7 +95,7 @@ Use `Parser::stream` for a `Read + Send` source such as a file, or `Parser::rows
 With `shiori-edit`, `STREAM` reads on demand and `editor.reader()` supplies a sequential reader. `FULL` loads once and `editor.as_bytes()` borrows the entire input. Both modes support the same edit planner, differential output and atomic replacement.
 
 ```rust
-use par_toml::{Parser, TomlRow};
+use shiori_parse::{Parser, TomlRow};
 use serde::Deserialize;
 use shiori_edit::{Editor, FULL, STREAM};
 

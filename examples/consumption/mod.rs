@@ -2,10 +2,10 @@
 //! Compare the row API against the original Vec loop, a hand-written
 //! reduction over worker-owned chunks, and toml-spanner with per-block arenas.
 use super::{Record, Rows, VecDoc, spanner};
-use par_toml::{Chunks, Datetime, Parser, TomlDecode};
 use rayon::prelude::*;
 use serde::Deserialize;
 use shiori_edit::Editor;
+use shiori_parse::{Chunks, Datetime, Parser, TomlDecode};
 use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

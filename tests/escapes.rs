@@ -1,6 +1,6 @@
-use par_toml::{Parser, TomlDecode, TomlRow};
 use serde::Deserialize;
 use shiori_edit::Editor;
+use shiori_parse::{Parser, TomlDecode, TomlRow};
 use std::{collections::BTreeSet, fs, ops::ControlFlow};
 
 #[derive(TomlRow, Deserialize, Debug, PartialEq)]
@@ -42,7 +42,7 @@ fn official_string_literals_inside_typed_rows() {
         let parser = Parser::default().block_bytes(size);
         let (actual, stats) = parser.parse_slice::<Strings>(input.as_bytes()).unwrap();
         assert_eq!(actual, reference);
-        assert_eq!(stats.path, par_toml::Path::Direct, "block size {size}");
+        assert_eq!(stats.path, shiori_parse::Path::Direct, "block size {size}");
         // A bad boundary must not make a consumer observe even one
         // speculative record. Compare at the point of delivery.
         let mut next = reference.row.iter();
@@ -169,7 +169,7 @@ fn invalid_escape_reports_the_reference_position_before_delivery() {
                     seen += 1;
                 })
                 .unwrap_err();
-            let par_toml::RowsError::Toml { offset, .. } = error else {
+            let shiori_parse::RowsError::Toml { offset, .. } = error else {
                 panic!("{error}")
             };
             assert_eq!(seen, 13);
@@ -219,7 +219,7 @@ fn quoted_keys_and_array_commas_keep_the_direct_path() {
     let parser = Parser::default().block_bytes(4);
     let (typed, stats) = parser.parse_str::<Strings>(source).unwrap();
     assert_eq!(typed, toml::from_str::<Strings>(source).unwrap());
-    assert_eq!(stats.path, par_toml::Path::Direct);
+    assert_eq!(stats.path, shiori_parse::Path::Direct);
     let stats = parser
         .rows::<Row>("row", source)
         .for_each_ordered(|_, _| {})
@@ -247,6 +247,6 @@ fn quoted_keys_and_array_commas_keep_the_direct_path() {
             .parse_str::<List>(&text)
             .unwrap();
         assert_eq!(actual, expected);
-        assert_eq!(stats.path, par_toml::Path::Direct, "size {size}");
+        assert_eq!(stats.path, shiori_parse::Path::Direct, "size {size}");
     }
 }
