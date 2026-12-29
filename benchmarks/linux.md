@@ -1,76 +1,80 @@
-# netcup 上的锁页基准
+**English** ｜ [中文](linux_zh.md)
 
-[交互延迟图](linux.html) · [全部进程的原始结果](netcup.txt) · [运行脚本](linux.py) · [M4 与 APFS 对照](README.md)
+# Locked-memory benchmarks on netcup
 
-同一份 100 MiB TOML，627,991 条 `[[record]]`。只看锁入内存的输入，从 1 到 4 线程，Shiori 分块解码加速 **2.96 倍**，连续 Vec 解码 **2.70 倍**，稀疏定位 **3.29 倍**，生成完整内存输出 **1.92 倍**。把已知位置的补丁写成完整文件时，ext4 的 1 线程和 4 线程中位耗时几乎相同。
+[Interactive latency chart](linux.html) · [Raw process results](netcup.txt) · [Driver](linux.py) · [M4 and APFS comparison](README.md)
 
-## 纯内存算法
+The 100 MiB TOML file contains 627,991 `[[record]]` entries. With the input locked in memory, one to four threads gave a **2.96×** speedup for Shiori chunked decoding, **2.70×** for a contiguous Vec, **3.29×** for sparse lookup and **1.92×** for rendering a complete output in memory. Median ext4 time for writing a full file from known patch positions barely changed.
 
-每个进程在计时前读完整份文件并锁页，线程池已启动。计时包含调度、并行计算、分配与释放算法所需的临时数据。解码还包括构造和释放返回值。文件打开、初次读取、锁页、线程池创建和外部正确性对照都在计时之外。每个实现和线程数组合启动 3 个独立进程，轮换运行顺序。每个进程先预热 1 轮，再计时 11 轮。表中为 3 个进程中位数的中位数，单位均为毫秒。用核数为对应轮次的进程 CPU 时间除以墙钟时间。加速比为同一行的 1 线程延迟除以 4 线程延迟，效率为加速比除以 4。
+## In-memory algorithms
 
-### 解码全部字段
+Each process loads and locks the input and starts its worker pool before timing. Timings include scheduling, parallel work, allocating and freeing temporary data, and constructing and dropping the decoded result. Opening the file, the initial read, locking, pool creation and external correctness checks happen outside the timed interval.
 
-| 实现与输出 | 1 线程 | 2 线程 | 4 线程 | 4 线程用核数 | 加速比 | 效率 |
+Each configuration ran in three independent processes in rotating order. Each process warmed up once and ran 11 timed rounds. All latencies are medians of the three process medians, in milliseconds. Core usage is process CPU time divided by wall time for the corresponding run. Speedup divides one-thread latency by four-thread latency for the same method. Efficiency divides that speedup by four.
+
+### Decode every field
+
+| Method and output | 1 thread | 2 threads | 4 threads | Avg. cores at 4 threads | Speedup | Efficiency |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Shiori 连续 Vec | 180.523 | 110.420 | 66.971 | 3.06 | 2.70× | 67% |
-| toml-spanner 分块后合并为 Vec | 652.340 | 417.161 | 297.323 | 3.22 | 2.19× | 55% |
-| Shiori 保留 Chunks | 147.298 | 94.283 | 49.692 | 3.58 | 2.96× | 74% |
+| Shiori contiguous Vec | 180.523 | 110.420 | 66.971 | 3.06 | 2.70× | 67% |
+| toml-spanner partitioned to Vec | 652.340 | 417.161 | 297.323 | 3.22 | 2.19× | 55% |
+| Shiori Chunks | 147.298 | 94.283 | 49.692 | 3.58 | 2.96× | 74% |
 
-[解码程序](../examples/throughput.rs)与 [toml-spanner 1.0.3 的 Rayon 适配器](../examples/spanner/mod.rs)均使用 256 KiB 目标块、借用字符串和有序结果。两种 Vec 路径都包括 UTF-8 处理与合并。基线适配器借助这份样本固定的 LF 表头切块。Shiori 走 399 块直接解码路径。4 线程同为 Vec 时，两者中位耗时之比为 4.44。保留 Chunks 可以按块消费，省去合并。
+The [decoder](../examples/throughput.rs) and [Rayon adapter for toml-spanner 1.0.3](../examples/spanner/mod.rs) target 256 KiB blocks, borrow strings and preserve source order. Both Vec paths include UTF-8 processing and merging. The adapter relies on this fixture's predictable LF-delimited headers. Shiori decoded 399 blocks directly. The four-thread Vec latency ratio was 4.44×. Chunks supports block-by-block consumption without a final merge.
 
-4 线程 Vec 的三次进程中位数落在 62.435–70.249 ms，toml-spanner 为 230.555–417.869 ms。单轮波动更大，Shiori Vec 在一个进程内从 59.814 到 130.080 ms。锁住输入后仍有波动，无法归因于外接盘。这里没有单独测量虚拟机调度、内存带宽、分配器或各处同步等待的贡献。
+Four-thread Vec process medians ranged from 62.435 to 70.249 ms for Shiori and from 230.555 to 417.869 ms for toml-spanner. Individual rounds varied more. In one Shiori process they ranged from 59.814 to 130.080 ms. Variation persists with locked input. We did not isolate VM scheduling, memory bandwidth, allocation or synchronization costs.
 
-### 按路径定位 62 处
+### Locate 62 values by path
 
-每个实现只得到目标记录序号和新名字。无预建索引，计时到生成补丁为止。输入为借用切片，所有方案都能直接访问扫描窗口。结果由独立的[样本脚本](workload.py)按字节范围核对。
+Each program receives record ordinals and new names, with no prebuilt index. Timing ends when the patch plan is ready. Each implementation can read its scan windows directly from the borrowed input. An [independent script](workload.py) checks the selected byte ranges.
 
-| 实现 | 1 线程 | 2 线程 | 4 线程 | 4 线程用核数 | 加速比 | 效率 |
+| Method | 1 thread | 2 threads | 4 threads | Avg. cores at 4 threads | Speedup | Efficiency |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Shiori 批量路径 | 83.682 | 44.464 | 25.414 | 3.66 | 3.29× | 82% |
-| toml_parser 词法 + 命中行解析 | 246.984 | 117.199 | 62.349 | 3.95 | 3.96× | 99% |
-| Rust memmem + 命中行解析 | 8.289 | 5.116 | 3.225 | 3.58 | 2.57× | 64% |
-| C++ OpenMP 固定文本搜索 | 10.523 | 8.100 | 4.513 | 3.81 | 2.33× | 58% |
+| Shiori batch lookup | 83.682 | 44.464 | 25.414 | 3.66 | 3.29× | 82% |
+| toml_parser lexer + selected rows | 246.984 | 117.199 | 62.349 | 3.95 | 3.96× | 99% |
+| Rust memmem + selected rows | 8.289 | 5.116 | 3.225 | 3.58 | 2.57× | 64% |
+| C++ OpenMP literal search | 10.523 | 8.100 | 4.513 | 3.81 | 2.33× | 58% |
 
-[Shiori 的定位](../edit/src/batch/parallel.rs)检查候选块的词法边界，遇到歧义时回退，假设源文件本身合法。两个 [Rust 对照](../examples/locate.rs)用固定的表头拼写和候选切点，再用 toml-spanner 解析被选中的记录。[C++](baseline.cpp) 直接搜索固定的表头和键值排版。4 线程时 Shiori 的耗时是词法对照的约 41%。两种纯文本搜索更快，但在[多行字符串含伪表头的测试](probe.py)中都选中了前一条记录，Shiori 和词法对照均正确。纯文本搜索的速度只适用于能保证格式的输入。
+[Shiori lookup](../edit/src/batch/parallel.rs) checks lexical boundaries at candidate cuts, falls back on ambiguity and assumes valid input. The [Rust baselines](../examples/locate.rs) rely on fixed header spelling and cut points and use toml-spanner to parse matching rows. [C++](baseline.cpp) looks for literal headers and a fixed key and value layout. Shiori took about 41% of the lexer's time with four threads. Both faster literal searches picked the preceding row in the [multiline string test](probe.py). Shiori and the lexer found the correct record. Literal search results apply only where the layout is guaranteed.
 
-### 已知偏移，生成完整的内存输出
+### Render the full output with known offsets
 
-| 实现 | 1 线程 | 2 线程 | 4 线程 | 4 线程用核数 | 加速比 | 效率 |
+| Method | 1 thread | 2 threads | 4 threads | Avg. cores at 4 threads | Speedup | Efficiency |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Shiori 按计划直接填充 | 7.722 | 6.013 | 4.017 | 3.79 | 1.92× | 48% |
-| Rayon 并行复制后覆盖 | 8.151 | 6.119 | 4.932 | 3.00 | 1.65× | 41% |
+| Shiori direct from plan | 7.722 | 6.013 | 4.017 | 3.79 | 1.92× | 48% |
+| Rayon parallel copy and patch | 8.151 | 6.119 | 4.932 | 3.00 | 1.65× | 41% |
 
-[输出程序](../examples/render.rs)预先准备 62 处等长修改和独立的 100 MiB 目标，输入和输出都锁页。两边每轮都以 512 KiB 为单位写出完整结果，计时后检查所有保留区间及新值。基线先并行复制，再按已知位置覆盖 852 字节。Shiori 的 `Plan::write_into` 也能处理移动和变长片段。两边 4 线程进程中位数范围分别为 3.468–4.249 和 3.605–5.409 ms，区间重叠。用核数接近 4 也没有获得 4 倍加速，仅凭这组数据不能认定已达到内存带宽上限。
+The [output driver](../examples/render.rs) sets up 62 equal-length edits and locks both the input and a separate 100 MiB destination. Both implementations fill the entire output in 512 KiB blocks per round. Preserved spans and replacements are checked afterward. The baseline copies in parallel and then overwrites 852 bytes at known offsets. Shiori's `Plan::write_into` also handles shifted and variable-length spans. Four-thread process medians overlap at 3.468–4.249 ms for Shiori and 3.605–5.409 ms for copy and patch. Nearly four busy cores yielded less than 4× speedup. This experiment cannot establish whether the machine reached its memory bandwidth limit.
 
-## 文件系统对照
+## Filesystem comparison
 
-同一台虚拟机上，父进程用共享映射锁住 ext4 和 tmpfs 各一份输入。子进程仍执行文件操作。每个配置单独预热 1 轮，定位测 11 轮，写文件测 7 轮，取中位数。两套文件系统实际均未克隆，保存包含在目标目录暂存、生成完整 100 MiB 文件和重命名。默认不调用 `fsync`。
+The parent process used shared mappings to lock one input each on ext4 and tmpfs. Child processes still performed file operations. Each configuration warmed up once before 11 lookup or seven write rounds. Results are medians. Neither filesystem cloned the file. Saving includes staging in the destination directory, writing all 100 MiB and renaming. By default the editor skips `fsync`.
 
-| 任务 | 线程 | ext4 ms | tmpfs ms |
+| Task | Threads | ext4 ms | tmpfs ms |
 | --- | ---: | ---: | ---: |
-| Shiori 只定位 | 1 | 106.420 | 99.544 |
-| Shiori 只定位 | 2 | 54.073 | 55.833 |
-| Shiori 只定位 | 4 | 32.261 | 29.996 |
-| Shiori 已知偏移，完整输出 | 1 | 136.206 | 80.307 |
-| Shiori 已知偏移，完整输出 | 2 | 135.612 | 62.513 |
-| Shiori 已知偏移，完整输出 | 4 | 136.775 | 57.820 |
-| C++ mmap + writev 已知偏移，完整输出 | 1 | 155.356 | 70.382 |
-| Shiori 定位并保存 | 4 | 151.548 | 94.328 |
-| Shiori 定位并保存，重命名前同步文件 | 4 | 167.037 | — |
+| Shiori lookup | 1 | 106.420 | 99.544 |
+| Shiori lookup | 2 | 54.073 | 55.833 |
+| Shiori lookup | 4 | 32.261 | 29.996 |
+| Shiori known offsets, full output | 1 | 136.206 | 80.307 |
+| Shiori known offsets, full output | 2 | 135.612 | 62.513 |
+| Shiori known offsets, full output | 4 | 136.775 | 57.820 |
+| C++ mmap + writev known offsets, full output | 1 | 155.356 | 70.382 |
+| Shiori lookup and save | 4 | 151.548 | 94.328 |
+| Shiori lookup and save, sync before rename | 4 | 167.037 | — |
 
-- 文件系统对保存的影响远大于对热缓存定位的影响。4 线程从 ext4 读取并定位耗时 32.261 ms，借用内存为 25.414 ms。已知偏移时，ext4 增加写入线程没有缩短耗时，tmpfs 从 80.307 降至 57.820 ms。后续可以单独调节写入并发度，优先减少完整输出的次数。
-- [原先的 M4 外接 APFS 实验](m4-compare.txt)中，同样强制整份写入时 1 和 4 线程为 2465.694 和 2373.226 ms，C++ 为 1712.505 ms。CPU、操作系统、缓存和存储路径同时变化，无法单独量出 USB 盘的影响。APFS 克隆路径只显式写入 852 字节，应单列。
-- 默认保存包含系统缓存的影响，耗时无法换算成物理磁盘吞吐。同步组只调用文件的 `sync_all`，未同步父目录，参见 [Linux fsync 说明](https://man7.org/linux/man-pages/man2/fsync.2.html)。各项独立计时，不能直接相减推算阶段耗时。
+- Storage affected saves more than warm lookups. Four-thread ext4 lookup took 32.261 ms including reads, compared with 25.414 ms for borrowed memory. With known offsets, extra workers left ext4 latency largely unchanged while tmpfs fell from 80.307 to 57.820 ms. Tune write concurrency separately and look for ways to avoid repeated complete writes.
+- On the [earlier M4 and external APFS drive](m4-compare.txt), forced full output took 2465.694 and 2373.226 ms with one and four threads, and C++ took 1712.505 ms. CPU, OS, cache and storage all changed, so the USB drive's individual effect is unknown. The APFS clone path explicitly wrote only 852 bytes and belongs in its own comparison.
+- Default saves use the OS cache, so elapsed time cannot determine physical disk throughput. The sync variant called `sync_all` only on the file. See [Linux fsync](https://man7.org/linux/man-pages/man2/fsync.2.html) for the role of the parent directory. Independent timings cannot be subtracted to isolate stages.
 
-## 环境和复现
+## Environment and reproduction
 
-netcup KVM，Debian 12，4 vCPU，来宾系统显示 AMD EPYC 9634，约 8 GiB 内存，未配置交换空间，不绑核。来宾系统显示虚拟块设备，无法确认物理盘型或宿主机换页情况。Rust 1.95.0 release，目标 x86-64-v3，C++20 GCC 12.2.0。
+netcup KVM, Debian 12, four vCPUs, about 8 GiB RAM, no guest swap and no CPU pinning. The guest reported AMD EPYC 9634 and a virtual block device. The physical storage and host paging behavior were unknown. Rust 1.95.0 release targeted x86-64-v3. The C++20 baseline used GCC 12.2.0.
 
-Rust 基准在创建工作线程前用 [mlockall(MCL_CURRENT)](https://man7.org/linux/man-pages/man2/mlock.2.html) 锁定当前映射，检查 `VmLck` 并输出 KiB。后续动态分配不在锁页范围内。C++ 用 `mlock` 锁住输入缓冲区，报告输入的 KiB 数。锁页失败会停止实验。文件系统组由父进程同时锁住 200 MiB 文件页。运行前检查 `ulimit -l`，本次为 1,016,156 KiB。锁页保证的是来宾系统内存驻留，CPU 缓存和调度仍会变化。
+Rust calls [mlockall(MCL_CURRENT)](https://man7.org/linux/man-pages/man2/mlock.2.html) before worker creation and reports `VmLck` in KiB. Later allocations remain outside that lock. C++ calls `mlock` on the input buffer and reports its size in KiB. A lock failure aborts the experiment. The filesystem driver locks 200 MiB of file pages in the parent. Check `ulimit -l` first. The limit here was 1,016,156 KiB. Locking ensures guest memory residency, while CPU cache state and scheduling can still change.
 
-在本地 M4 上用 `verify` 对照了整份 `toml::from_slice`。netcup 上整份参考解析超过此次为核对进程设置的 2.8125 GiB 虚拟内存限制，改用 `verify-windowed`，按约 4 MiB 的完整记录区间调用同一 Serde 参考实现。各候选解码器都接收原始完整输入。两次均逐字段对照了文档元数据和全部 627,991 条记录。核对独立于性能测试。
+On the M4, `verify` checked the full `toml::from_slice` result. On netcup that reference exceeded the verification process's 2.8125 GiB virtual memory limit. We used `verify-windowed` with the same Serde implementation on roughly 4 MiB windows of complete rows. All candidates still received the original input. We checked the metadata and every field of all 627,991 rows outside the benchmarks.
 
-在支持 x86-64-v3 的 Linux 上，从仓库根目录执行以下命令。生成样本需要 Node 24，第三方头文件由构建基准时下载。只测锁页算法可仅运行 `--suite memory`，也可选 `decode`、`locate` 或 `render`。文件组要求源文件目录可写，且与 `--tmpfs` 所在文件系统不同。
+Run the following from the repository root on Linux with x86-64-v3 support. The fixture generator needs Node 24. The benchmark build downloads a third-party header. To measure only the locked algorithms use `--suite memory`, or select `decode`, `locate` or `render`. File runs require a writable source directory on a different filesystem from `--tmpfs`.
 
 ```sh
 ./fixtures/generate.sh

@@ -4,13 +4,13 @@
 
 ## 对齐文件加载方式
 
-[STREAM、FULL 和预载锁页对照](modes.md) · [延迟与峰值内存](modes.html) · [逐进程结果](modes-netcup.txt) · [脚本](modes.py)
+[STREAM、FULL 和预载锁页对照](modes_zh.md) · [延迟与峰值内存](modes.html) · [逐进程结果](modes-netcup.txt) · [脚本](modes.py)
 
 同样从文件读到连续 Vec，4 线程 Shiori FULL 为 82.29 ms，分块 toml-spanner 为 239.58 ms。按序号定位 62 处，Shiori STREAM 首次为 33.10 ms，复用索引为 0.74 ms，FULL 包括整份加载为 50.89 ms。下面保留更早版本的独立测量。
 
 ## Linux 锁页与文件系统对照
 
-[netcup 结果与复现](linux.md) · [延迟图](linux.html) · [原始数据](netcup.txt) · [运行脚本](linux.py)
+[netcup 结果与复现](linux_zh.md) · [延迟图](linux.html) · [原始数据](netcup.txt) · [运行脚本](linux.py)
 
 在 4 vCPU 虚拟机上分别测量纯内存解码、稀疏定位、完整内存输出及锁住源文件缓存页的 ext4 和 tmpfs。4 线程输出连续 Vec 时，Shiori 为 66.97 ms，分块 toml-spanner 为 297.32 ms。已知位置时，从 1 到 4 线程，Shiori 完整内存输出加速 1.92 倍，ext4 整份保存的中位耗时基本不变。
 
@@ -24,7 +24,7 @@
 
 ## 强基线对照
 
-[原始测量与伪表头测试](m4-strong.txt) · [中位延迟图](strong.html) · [分段计时、文件 I/O 与优化方向](optimization.md) · [运行脚本](compare.sh)
+[原始测量与伪表头测试](m4-strong.txt) · [中位延迟图](strong.html) · [分段计时、文件 I/O 与优化方向](optimization_zh.md) · [运行脚本](compare.sh)
 
 两份图表的柱长都从零开始，与该视图内的中位耗时成正比，越短越快。定位与保存默认放大按需处理的 4 项，切换到「全部 7 项」即可在统一的毫秒刻度上比较整份解析器。并发写入单独测量已知偏移时的保存延迟，右列为 P90。
 

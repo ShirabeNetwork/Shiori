@@ -1,18 +1,20 @@
-# 大文件编辑还能省下哪些时间
+**English** ｜ [中文](optimization_zh.md)
 
-[原始分段计时](m4-latency.txt) · [延迟图和并发写入](strong.html) · [强基线的工作负载](README.md)
+# Where large TOML edits spend time
 
-同一台 Apple M4，在 USB 接入的 APFS SSD 上处理 100 MiB 密集样本。编辑任务替换 62 个名字，共 852 字节，长度保持不变。以下是独立的诊断实验，临时构建增加了计时点或改变了单个参数，库的默认设置保持不变。不同组的中位数不能相减推算阶段耗时。
+[Stage timings](m4-latency.txt) · [Latency and concurrent output](strong.html) · [Baseline workloads](README.md)
 
-[后续 netcup 锁页实验](linux.md)把输入驻留、纯内存输出、tmpfs 和 ext4 分开测量。4 线程稀疏定位用到 3.66 核，已知偏移的 ext4 整份输出用到 1.46 核，写入从 1 增至 4 线程未获得加速。选择写入并发度时需要结合文件系统和克隆是否成功。
+These diagnostic runs used a dense 100 MiB file on the same Apple M4 with a USB APFS SSD. Each edit replaced 62 names totaling 852 bytes without changing their length. Temporary builds added timing points or changed one parameter. The library defaults stayed unchanged. Subtracting medians across experiments cannot isolate individual stages.
 
-## 一次批量修改
+The [subsequent locked-memory experiment](linux.md) compares resident input, output to memory, tmpfs and ext4. Four-thread sparse lookup used 3.66 cores, while full ext4 output at known offsets used 1.46 cores. Raising the write thread count from one to four brought no speedup. Account for the filesystem and clone support when choosing write concurrency.
 
-**先优化写入和关闭，再看表头扫描。** 在一次从打开文件到提交的实验里，10 线程定位及规划的中位数为 11.512 ms，随后保存的中位数为 26.046 ms。31 轮保存中，文件克隆中位数仅 0.085 ms。应保留克隆与暂存后原子替换的做法。
+## A single batch of edits
 
-另一次实验预先给出偏移，单测保存。每档独立启动 5 次，交错执行顺序。每次预热一轮，取随后 11 个样本。下表从每档合并的 55 个样本计算毫秒中位数及第 90 百分位（排序后第 50 个）。写入列包括调度、提取补丁和位置写入。关闭列测量释放输出文件句柄的时间。总时间还包含暂存目录、权限、文件长度和源文件变更检查等。各列分别取分位数，不能按行相加。
+**Focus on writing and closing the file first.** In an open-to-commit experiment with ten threads, median lookup and planning took 11.512 ms, followed by a median 26.046 ms save. Across 31 saves, the median clone took only 0.085 ms. Retain the clone, staging and atomic replacement strategy.
 
-| 写入线程 | 克隆 | 写入 | 关闭 | 重命名 | 保存中位数 | 保存 P90 |
+A separate experiment timed saves with known offsets. We interleaved five independent processes per configuration. Each ran one warm-up and 11 timed rounds. The table shows medians and the 90th percentile in milliseconds, using the 50th sorted sample out of 55 for P90. Write time includes scheduling, extracting patches and positional writes. Close time measures releasing the output handle. The total includes creating a staging directory, setting permissions and length, and checking for source changes. The percentiles in separate columns do not add up to the total.
+
+| Write threads | Clone | Write | Close | Rename | Median save | Save P90 |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 0.079 | 66.517 | 3.486 | 0.681 | 72.892 | 109.702 |
 | 2 | 0.078 | 49.527 | 6.300 | 0.673 | 58.961 | 78.277 |
@@ -22,25 +24,25 @@
 | 16 | 0.078 | 19.185 | 12.221 | 0.698 | 35.215 | 45.312 |
 | 32 | 0.076 | 21.918 | 11.994 | 0.692 | 33.087 | 48.691 |
 
-- 让写入并发上限独立于解析线程数。优先比较 10、16、32 个写入任务，测量不同盘和补丁分布下的吞吐、P90 与内存。16 线程在本次实验的 P90 最低，32 线程的中位数最低。样本量和设备差异限制了结论。参考 [fio 对实际队列深度的说明](https://fio.readthedocs.io/en/latest/fio_doc.html#i-o-depth)，还需测量实际在途 I/O，仅凭 Rayon 线程数无法得出设备队列深度。
-- 在同一文件系统上比较均匀分散与集中于少数块的补丁。对相邻小写入，先测同一块内合并后的系统调用数、额外复制量和关闭延迟。本样本的改动相隔约 1.6 MiB，跨大片未修改数据合并会放大写入。关闭耗时的具体内核原因还未确定。
-- 目前未调用 `fsync`。原子替换和断电持久性分别测试。下轮可以分别报告默认、文件同步、需要更强持久性时的平台专用同步及父目录处理成本。参见 [Apple 的 fsync 说明](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html) 和 [F_FULLFSYNC](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fcntl.2.html)。
+- **Tune write concurrency independently.** Compare 10, 16 and 32 write tasks on different drives and patch distributions. Measure throughput, P90 and memory. Sixteen workers had the lowest P90 here and 32 had the lowest median. Both sample size and device differences limit generalization. Measure outstanding I/O directly. The number of Rayon threads alone cannot establish the device queue depth. See [fio's I/O depth notes](https://fio.readthedocs.io/en/latest/fio_doc.html#i-o-depth).
+- **Compare clustered and evenly spaced edits** on the same filesystem. For neighboring small writes, measure how merging within one block changes syscall count, bytes copied and close latency. Patches in this fixture are about 1.6 MiB apart, so merging across untouched regions would increase output. The kernel cost behind the observed close times remains unclear.
+- **Measure durability separately.** These tests omit `fsync`. Compare the default path, file sync, stronger platform-specific sync where required and the cost of handling the parent directory. See Apple's [fsync](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html) and [F_FULLFSYNC](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fcntl.2.html) documentation.
 
-## 首次定位与解码
+## First lookup and decoding
 
-1. **减少首遍扫描的指令数。** 默认每 64 条记录留一个位置，10 线程测 51 轮。分块扫描、收集和选出重读窗口合计中位数 10.605 ms，顺序重读窗口 1.333 ms。可借鉴 [simdjson 的两阶段结构识别](https://arxiv.org/abs/1902.08318)，在块内批量识别换行、引号、转义、括号和注释起始符，只为命中和有歧义的区间走详细扫描。保持块内融合，避免额外的全文件索引与屏障。TOML 多行字符串、转义和跨块数组必须有回退。仅做字面搜索的两种快速基线在[伪表头测试](probe.py)里均错选了前一条。
-2. **调整索引间隔。** 试验中将间隔从 64 改为 8，重读量从 662,109 降至 82,723 字节，重读阶段中位数从 1.333 降至 0.227 ms。两次测量的完整规划中位数为 12.344 和 11.868 ms，扫描阶段也有波动。另做 5 组交错测试，每组每档 21 轮。间隔 8 和逐条建索引的进程中位数再取中位数，分别为 10.334 和 10.398 ms，进程峰值 RSS 中位数分别为 5.91 和 11.86 MiB。应根据目标密度和最大内存预算再选默认间隔。
-3. **先验证内存映射的收益。** 6 组交错实验中，默认、线程复用读取缓冲区、首遍简单记录扫描直接访问已驻留内存的进程中位数再取中位数，分别为 10.763、10.593、9.525 ms。对应 RSS 中位数为 5.20、4.89、103.65 MiB。驻留组在预热时载入文件，保留原始切点探测和重读逻辑。它只估计跳过一轮读取复制的效果，未测实际 mmap、页错误和冷缓存。快速 Rust memmem 基线本身也使用位置读取。
-4. **按消费方式选择输出。** 连续 Vec 的 51 轮分段测量中，合并 70,334,992 字节耗时中位数 1.858 ms，包含合并与释放的一次解码为 15.250 ms。能按块消费时直接用现有 `Chunks`。必须连续时，先测预留空间与分块直写是否抵消计算目标位置的额外同步成本。
+1. **Reduce instructions in the first scan.** The version measured retained one offset per 64 rows. Over 51 ten-thread rounds, the median time for scanning, collecting and selecting windows was 10.605 ms. Sequential rereads took 1.333 ms. Borrowing from [simdjson's two-stage design](https://arxiv.org/abs/1902.08318), detect newlines, quotes, escapes, brackets and comment markers in bulk within each block. Reserve detailed scanning for hits and ambiguous ranges. Keep processing local to avoid an extra file-wide index and barrier. Multiline strings, escapes and arrays spanning blocks need a fallback. Both literal baselines picked the preceding row in the [misleading header test](probe.py).
+2. **Tune the index stride.** Reducing the stride from 64 to eight cut reread volume from 662,109 to 82,723 bytes. Median reread time fell from 1.333 to 0.227 ms. Median total planning times were 12.344 and 11.868 ms, with variation in the scanning stage as well. In five more interleaved series of 21 rounds each, a stride of eight and a full row index had medians of process medians of 10.334 and 10.398 ms. Median peak RSS values were 5.91 and 11.86 MiB. Choose the stride based on target density and the memory budget.
+3. **Isolate the value of mapping.** Across six interleaved series, the medians of process medians were 10.763 ms for the default, 10.593 ms with reused read buffers and 9.525 ms with a resident first scan of simple rows. Median RSS was 5.20, 4.89 and 103.65 MiB respectively. The resident run loaded the file at warm-up and retained the original cut probes and rereads. It estimates the benefit of avoiding one copy. It does not measure actual mmap, page faults or cold input. The fast Rust memmem baseline also uses positional reads.
+4. **Choose output according to the consumer.** Over 51 rounds, merging 70,334,992 bytes into a contiguous Vec took a median 1.858 ms. A decode including merge and drop took 15.250 ms. Use `Chunks` for consumers that can iterate by block. For a required contiguous result, benchmark preallocation and direct writes against the synchronization cost of calculating offsets.
 
-## 反复编辑与变长修改
+## Repeated edits and changes in length
 
-[后续实测](modes.md)已覆盖第一项的稀疏索引复用、标量替换后的坐标平移和外部修改失效。以下保留早期思路，原始补丁仍不跨文件版本复用索引。
+[Later measurements](modes.md) cover sparse index reuse, offset adjustment after scalar replacements and invalidation on external changes. The proposals below describe earlier options. Raw patches still cannot reuse an index across file versions.
 
-- **复用上次的定位结果。** 借鉴 [VS Code 的 piece tree](https://code.visualstudio.com/blogs/2018/03/23/text-buffer-reimplementation) 与 [Zed 的 SumTree](https://zed.dev/blog/zed-decoded-rope-sumtree)。保留原文件片段和新增文本引用，节点记录字节数、换行数和表数组元素数。受控的标量替换可以局部更新摘要，变长偏移用子树长度累加。原文件被其他程序替换时丢弃快照。遇到可能改变表作用域或多行状态的原始编辑，向后重新扫描至状态收敛，无法证明时整份回退。应随机执行多轮操作，逐轮对照从头解析的路径与输出。
-- **延迟完整文件输出。** 若允许显式编辑会话，可在会话内组合多次修改，到提交时才物化一次。需要恢复未提交操作时，可参考 [SQLite WAL 与检查点](https://www.sqlite.org/wal.html)。日志需要单独处理恢复与并发，普通 TOML 读者只能看到最近一次已发布的文件。要求每批立即可见时，继续使用现有原子发布。
-- **按移位区间选择复制方式。** 当前实现已经跳过克隆后位置相同的区间。头部插入一个字节时，后缀往往全部移位。在支持的 Linux 文件系统上可对满足块对齐要求的大段尝试 [FICLONERANGE](https://man7.org/linux/man-pages/man2/ioctl_ficlonerange.2.html)，其他区间比较 [copy_file_range](https://man7.org/linux/man-pages/man2/copy_file_range.2.html)、顺序向量写和分块复制，处理短复制和不支持的情况。不能靠添空格改变原文。上述 Linux 路径尚未测量。
+- **Retain prior locations.** The [VS Code piece tree](https://code.visualstudio.com/blogs/2018/03/23/text-buffer-reimplementation) and [Zed SumTree](https://zed.dev/blog/zed-decoded-rope-sumtree) suggest keeping references to original spans and inserted text, with nodes counting bytes, newlines and table rows. Typed scalar replacements can update summaries locally. Accumulated subtree lengths track shifted positions. Discard a snapshot after an external replacement. If raw edits can change table scope or multiline state, rescan until the state converges or fall back to a complete scan. Compare paths and output against a fresh parse after every step in randomized edit sequences.
+- **Defer full output.** A session could combine many edits and write once on commit. If recovering uncommitted changes matters, [SQLite's WAL and checkpoints](https://www.sqlite.org/wal.html) offer a reference. A log needs separate recovery and concurrency handling. Ordinary TOML readers see only the latest published file. For immediate visibility after each batch, keep atomic publication.
+- **Choose a copy method for shifted spans.** The editor already skips unchanged offsets after cloning. A one-byte insertion at the start often shifts the whole suffix. For large, aligned spans on compatible Linux filesystems, evaluate [FICLONERANGE](https://man7.org/linux/man-pages/man2/ioctl_ficlonerange.2.html). Elsewhere compare [copy_file_range](https://man7.org/linux/man-pages/man2/copy_file_range.2.html), sequential vectored writes and block copying. Handle short copies and unsupported operations. Preserve the source without adding padding. These Linux approaches have yet to be benchmarked.
 
-## 测量边界
+## What was timed
 
-临时 release 构建在 [批量定位](../edit/src/batch/locate.rs) 的 `windows` 调用和后续 `scan_range` 循环两侧加单调时钟。重读字节数为所有命中窗口长度之和。保存使用 [文件输出](../edit/src/output.rs) 的 `save_checked`，对克隆、`render`、`drop(file)`、重命名分别计时，总时间至临时目录清理完毕。连续解码在 [into_vec](../src/lib.rs) 内记录分配与合并耗时。计时点有少量开销。所有实验都在预热后计时，写入结果或定位范围均通过独立脚本核对。这里的实验参数和计时点未引入库的正常调用路径。
+A temporary release build placed monotonic timers around `windows` and the following `scan_range` loop in [batch lookup](../edit/src/batch/locate.rs). Reread bytes are the sum of selected window lengths. In [file output](../edit/src/output.rs), the test timed cloning, `render`, `drop(file)` and renaming separately inside `save_checked`. The total ends after staging directory cleanup. Contiguous decoding recorded allocation and merge time inside [into_vec](../src/lib.rs). Timing adds a small overhead. All runs used warm-ups and independent checks of output or positions. The normal library path contains none of the temporary instrumentation.

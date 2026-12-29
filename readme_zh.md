@@ -130,7 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-每个批次内用 Rayon 解码，回调按原文顺序消费。借用的结果只能在回调内使用。文件开头的元数据仅出现在第一个批次，必要时根据 `offset == 0` 选择不同的结构体。输入能放入窗口时一次交给解码器。需要分批时，文件末尾应是同名顶层表数组，前缀加首条记录和每一条独立记录都要放得进上限。无法找到完整记录边界时返回错误，已经执行的回调不会回滚。详见[加载方式和公平对照](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.md)。
+每个批次内用 Rayon 解码，回调按原文顺序消费。借用的结果只能在回调内使用。文件开头的元数据仅出现在第一个批次，必要时根据 `offset == 0` 选择不同的结构体。输入能放入窗口时一次交给解码器。需要分批时，文件末尾应是同名顶层表数组，前缀加首条记录和每一条独立记录都要放得进上限。无法找到完整记录边界时返回错误，已经执行的回调不会回滚。详见[加载方式和公平对照](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes_zh.md)。
 
 ## 直接修改文件
 
@@ -182,7 +182,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 同一台 netcup 虚拟机，100 MiB 输入，4 线程。整份读取并生成连续 Vec，Shiori FULL 为 82.29 ms，分块 toml-spanner 为 239.58 ms。STREAM 分批消费为 82.01 ms，进程峰值内存中位数 25.60 MiB，FULL 为 236.90 MiB。按路径首次定位 62 处时 STREAM 为 33.10 ms，同一编辑器复用索引时为 0.74 ms，不含保存。
 
-[计时边界与基线源码](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.md) · [延迟与峰值图](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.html)
+[计时边界与基线源码](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes_zh.md) · [延迟与峰值图](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/modes.html)
 
 ### netcup · 4 vCPU · 锁页
 
@@ -190,7 +190,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 已知修改范围时，生成完整内存输出从 7.72 降到 4.02 ms。锁住源文件缓存页后，ext4 整份保存从 136.21 变为 136.78 ms，增加写入线程没有缩短耗时。该环境未能克隆文件，62 处等长改动合计 852 字节，每次仍需输出完整的 100 MiB。
 
-[锁页基准和复现命令](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux.md) · [延迟图](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux.html) · [原始测量](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/netcup.txt)
+[锁页基准和复现命令](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux_zh.md) · [延迟图](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/linux.html) · [原始测量](https://github.com/ShirabeNetwork/Shiori/blob/main/benchmarks/netcup.txt)
 
 ### Apple M4 · 10 核 · 外接 APFS
 
